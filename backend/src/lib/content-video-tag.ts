@@ -181,6 +181,8 @@ export async function aiTagVideo(videoId: string): Promise<VideoTags> {
     )
   } catch (e: any) {
     const msg = String(e.message || e).slice(0, 300)
+    // Hết tiền/hạn mức Gemini là lỗi tài khoản, không phải lỗi video: không đánh dấu để nạp xong là gắn lại được ngay
+    if (/hết tiền|402|quota|RESOURCE_EXHAUSTED/i.test(msg)) throw e
     await pool.query(
       `INSERT INTO content_video (video_id, tagged_at, tag_error) VALUES ($1, now(), $2)
        ON CONFLICT (video_id) DO UPDATE SET tagged_at = now(), tag_error = EXCLUDED.tag_error`,
@@ -198,7 +200,8 @@ async function pendingVideos(limit: number): Promise<string[]> {
     `SELECT m.video_id FROM mkt_ads_cost_ad a JOIN ad_video_map m ON m.ad_id = a.ad_id
        LEFT JOIN content_video cv ON cv.video_id = m.video_id
       WHERE a.deleted_at IS NULL AND a.spend > 0 AND m.video_id IS NOT NULL
-        AND (cv.tagged_at IS NULL OR (cv.tag_error IS NOT NULL AND cv.tagged_at < now() - make_interval(days => $2)))
+        AND (cv.tagged_at IS NULL OR cv.tag_error ILIKE '%hết tiền%'
+             OR (cv.tag_error IS NOT NULL AND cv.tagged_at < now() - make_interval(days => $2)))
       GROUP BY 1 HAVING sum(a.spend) >= $1 ORDER BY sum(a.spend) DESC LIMIT $3`,
     [TAG_MIN_SPEND, RETRY_ERROR_DAYS, limit]
   )
