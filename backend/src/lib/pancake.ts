@@ -178,7 +178,7 @@ export async function pushOrderToPancake(order: any, shippingAddress: any) {
     .join(' ')
 
   const configuredShipping = hasBundleShippingLines(order)
-  const items = (order.items || []).map((item: any) => {
+  const items = (order.items || []).flatMap((item: any) => {
     const sku = item.variant?.sku as string | undefined
     const pancakeVariationId = sku ? (variationMap.get(sku) ?? null) : null
     const matched = Boolean(pancakeVariationId)
@@ -192,9 +192,9 @@ export async function pushOrderToPancake(order: any, shippingAddress: any) {
       ? (configuredShipping ? bundlePrice / bundleQty : Math.round(bundlePrice / bundleQty))
       : (item.unit_price || 0)
 
-    return {
+    const line = (quantity: number, retail_price: number) => ({
       variation_id: pancakeVariationId,
-      quantity: bundleQty,
+      quantity,
       is_bonus_product: false,
       is_discount_percent: false,
       is_wholesale: false,
@@ -202,9 +202,17 @@ export async function pushOrderToPancake(order: any, shippingAddress: any) {
       discount_each_product: 0,
       variation_info: {
         name: item.title,
-        retail_price: unitPriceForPancake,
+        retail_price,
       },
+    })
+    // Pancake rejects fractional prices with a bare 422 (#162, 1/12: 3 bộ chảo vàng 2.099.000đ → 699.666,67đ/bộ).
+    // Split into two integer-priced lines whose sum is exactly the bundle price.
+    if (!Number.isInteger(unitPriceForPancake) && bundleQty > 1 && Number.isInteger(bundlePrice)) {
+      const base = Math.floor(bundlePrice / bundleQty)
+      const extra = bundlePrice - base * bundleQty // 1..bundleQty-1 units cost base+1
+      return [line(bundleQty - extra, base), line(extra, base + 1)]
     }
+    return [line(bundleQty, Math.round(unitPriceForPancake))]
   })
 
   // Quà tặng có SKU khớp sản phẩm Pancake → thêm thành dòng hàng 0đ để kho nhặt + trừ tồn.
