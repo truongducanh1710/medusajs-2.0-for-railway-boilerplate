@@ -436,6 +436,7 @@ export default function CheckoutPopup({
           syncing={syncing}
           ensureReady={ensureReady}
           digitalDelivery={digitalDelivery}
+          codOnly={isTrue(product.metadata?.cod_only)}
         />
       </div>
       <style>{`

@@ -373,6 +373,8 @@ type SimpleCheckoutProps = {
   // parent quotes it from the typed phone/province. awaitingAddress hides the fee from the total.
   shippingQuote?: { awaitingAddress: boolean; fee: number; label?: string } | null
   onShipInput?: (input: { phone: string; province: string }) => void
+  // Pre-order product: hide the QR / bank-transfer option, COD only
+  codOnly?: boolean
 }
 
 const EMPTY_CART = { id: "", items: [] } as unknown as HttpTypes.StoreCart
@@ -393,6 +395,7 @@ export default function SimpleCheckout({
   digitalDelivery,
   shippingQuote,
   onShipInput,
+  codOnly = false,
 }: SimpleCheckoutProps) {
   const router = useRouter()
   const params = useParams()
@@ -416,9 +419,17 @@ export default function SimpleCheckout({
   // "province" carries the whole typed address: the popup has one free-text address field
   useEffect(() => { onShipInputRef.current?.({ phone: form.phone, province: [form.street, form.ward, form.province].filter(Boolean).join(", ") }) }, [form.phone, form.street, form.ward, form.province])
   const needsAddress = !digitalDelivery || digitalDelivery.requiresShipping
+  // Pre-order products (product.metadata.cod_only, 1688 test items not in stock yet) take COD
+  // only: no prepayment to refund if the item is never imported
+  const preorderCodOnly =
+    codOnly ||
+    (cart.items ?? []).some((it: any) => {
+      const v = it?.variant?.product?.metadata?.cod_only
+      return v === true || v === "true"
+    })
   // Digital variants that ship a physical item (printed calendar) are COD only (user 28/11),
   // so COD earns every gift; download-only variants stay bank-transfer only
-  const sepayAllowed = !(isDigital && needsAddress)
+  const sepayAllowed = !(isDigital && needsAddress) && !preorderCodOnly
   const allGifts = digitalDelivery?.gifts ?? []
   const codGifts = sepayAllowed ? allGifts.filter((g) => g.when !== "transfer") : allGifts
   const [digitalDone, setDigitalDone] = useState<{ email: string } | null>(null)
