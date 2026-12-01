@@ -104,6 +104,14 @@ async function productStock(pool: Pool, pageId: string, productCode: string) {
   return { product_code: productCode, videos: v.videos, fresh: v.fresh, captions: c.captions }
 }
 
+/**
+ * Errors meaning the video file itself is unreachable (deleted / unshared on Drive or Lark).
+ * A video that hit one of these recently is skipped on every page, otherwise it is "never posted"
+ * forever and gets re-picked daily, blocking the page (VD1010, 11/2026).
+ */
+const BAD_FILE_ERROR_RE = "^(Tải file thất bại|File tải về quá nhỏ|Không nhận diện được Google Drive|Lark (file download failed|returned HTML)|Downloaded Lark file)"
+const BAD_FILE_SKIP_DAYS = 7
+
 async function pickVideo(pool: Pool, pageId: string, productCode: string) {
   const { rows } = await pool.query(
     `SELECT v.id, v.vd_code, v.link, v.status,
@@ -114,9 +122,13 @@ async function pickVideo(pool: Pool, pageId: string, productCode: string) {
       WHERE v.product_code = $2
         AND v.status IN ('done','posted')
         AND v.link ILIKE 'http%'
+        AND NOT EXISTS (
+          SELECT 1 FROM fb_auto_post_log l
+           WHERE l.video_id = v.id AND l.error ~ $3
+             AND l.updated_at > now() - ($4 || ' days')::interval)
       ORDER BY last_here ASC NULLS FIRST, n_all ASC, v.created_at DESC
       LIMIT 1`,
-    [pageId, productCode]
+    [pageId, productCode, BAD_FILE_ERROR_RE, String(BAD_FILE_SKIP_DAYS)]
   )
   return rows[0] || null
 }
@@ -182,11 +194,12 @@ export async function runAutoPost(pool: Pool, notify?: Notify): Promise<{ posted
     if (minutes < timeToMinutes(rule.post_time)) continue
 
     // Claim the (page, day) slot. Retry allowed only for failed attempts under the cap.
+    // Keep the previous error/video_id during the retry so pickVideo can skip a video whose file just failed.
     const { rows: claim } = await pool.query(
       `INSERT INTO fb_auto_post_log (page_id, page_name, day, status)
        VALUES ($1, $2, $3, 'running')
        ON CONFLICT (page_id, day) DO UPDATE
-         SET status = 'running', attempts = fb_auto_post_log.attempts + 1, error = NULL, updated_at = now()
+         SET status = 'running', attempts = fb_auto_post_log.attempts + 1, updated_at = now()
          WHERE fb_auto_post_log.status = 'failed' AND fb_auto_post_log.attempts < $4
        RETURNING id`,
       [rule.page_id, rule.page_name, day, MAX_ATTEMPTS]
