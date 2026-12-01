@@ -357,8 +357,8 @@ export async function readContentVideos(fromIn?: string, toIn?: string) {
   return { from, to, synced_at: sync?.synced_at ?? null, syncing: running !== null, unmapped_spend: unmapped, rows }
 }
 
-/** Lời thoại video bằng Gemini: lấy file từ FB (token page) → Files API → generateContent. Lưu vào content_video. */
-export async function transcribeVideo(videoId: string): Promise<string> {
+/** Gửi file video FB (tải bằng token page) lên Gemini cùng một prompt, trả văn bản trả lời. Dùng cho lời thoại và gắn nhãn. */
+export async function askGeminiAboutVideo(videoId: string, prompt: string, feature: string, json = false): Promise<string> {
   if (!GEMINI_KEY) throw new Error("Chưa cấu hình GEMINI_API_KEY")
   await ensureTables()
   const pool = getPool()
@@ -408,25 +408,36 @@ export async function transcribeVideo(videoId: string): Promise<string> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ parts: [{ file_data: { mime_type: "video/mp4", file_uri: file.uri } }, { text: TRANSCRIPT_PROMPT }] }],
-        generationConfig: { temperature: 0.1 },
+        contents: [{ parts: [{ file_data: { mime_type: "video/mp4", file_uri: file.uri } }, { text: prompt }] }],
+        generationConfig: json ? { temperature: 0.1, responseMimeType: "application/json" } : { temperature: 0.1 },
       }),
       signal: AbortSignal.timeout(180000),
     })).json()
     const text: string | undefined = res?.candidates?.[0]?.content?.parts?.map((p: any) => p.text || "").join("").trim()
-    if (!text) throw new Error(res?.error?.message || "Gemini không trả lời thoại")
+    if (!text) throw new Error(res?.error?.message || "Gemini không trả kết quả")
     await logAiUsage({
-      feature: "content_video_transcript", run_id: videoId, model: TRANSCRIPT_MODEL, provider: "gemini",
+      feature, run_id: videoId, model: TRANSCRIPT_MODEL, provider: "gemini",
       usage: { prompt_tokens: res?.usageMetadata?.promptTokenCount ?? 0, completion_tokens: res?.usageMetadata?.candidatesTokenCount ?? 0 },
       context: { video_id: videoId },
     } as any).catch(() => {})
-    await pool.query(
-      `INSERT INTO content_video (video_id, transcript, transcript_at) VALUES ($1, $2, now())
-       ON CONFLICT (video_id) DO UPDATE SET transcript = EXCLUDED.transcript, transcript_at = now()`,
-      [videoId, text]
-    )
     return text
   } finally {
     fetch(`${G}/v1beta/${file.name}?key=${GEMINI_KEY}`, { method: "DELETE" }).catch(() => {})
   }
+}
+
+/** Lời thoại video bằng Gemini, lưu vào content_video. */
+export async function transcribeVideo(videoId: string): Promise<string> {
+  const text = await askGeminiAboutVideo(videoId, TRANSCRIPT_PROMPT, "content_video_transcript")
+  await saveTranscript(videoId, text)
+  return text
+}
+
+export async function saveTranscript(videoId: string, text: string): Promise<void> {
+  await ensureTables()
+  await getPool().query(
+    `INSERT INTO content_video (video_id, transcript, transcript_at) VALUES ($1, $2, now())
+     ON CONFLICT (video_id) DO UPDATE SET transcript = EXCLUDED.transcript, transcript_at = now()`,
+    [videoId, text]
+  )
 }

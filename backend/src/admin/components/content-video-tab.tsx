@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo } from "react"
 import { apiJson } from "../lib/api-client"
+import { useCurrentPermissions } from "../lib/use-permissions"
 
 /** Mục "Theo video" của /app/content-ads: video nào chi bao nhiêu, ra đơn ra sao, chỉ số bài, lời thoại. API: /admin/ad-content/videos. */
 
@@ -11,8 +12,14 @@ type VRow = {
   product_code: string | null; product_name: string; mkts: string[]; ads: number; first_day: string; last_day: string; days: number
   spend: number; spend_7d: number; running: boolean; impressions: number; clicks: number
   orders: number; delivered: number; revenue: number; pct: number | null; cost_per_order: number | null; cpm: number | null; ctr: number | null
+  tags: Record<string, { v: string; src: string }>; hook: string | null; reason: string | null; tagged_at: string | null; tag_error: string | null
 }
-type VData = { from: string; to: string; synced_at: string | null; syncing: boolean; unmapped_spend: number; rows: VRow[] }
+type TagDim = { key: string; label: string; values: [string, string][] }
+type TagRun = { running: boolean; total: number; done: number; errors: number; last_error: string | null; pending: number }
+type VData = {
+  from: string; to: string; synced_at: string | null; syncing: boolean; unmapped_spend: number; rows: VRow[]
+  tag_dims: TagDim[]; tag_min_spend: number; tag_run: TagRun
+}
 type Preset = "7" | "30" | "all" | "custom"
 type SortKey = "spend" | "spend_7d" | "pct" | "orders" | "views_3s" | "uploaded_at"
 
@@ -65,7 +72,9 @@ function Thumb({ r, size = 48 }: { r: VRow; size?: number }) {
     : <div style={{ width: size, height: Math.round(size * 1.25), borderRadius: 4, background: "var(--bg-subtle, #f3f4f6)" }} />
 }
 
-function VideoModal({ r, onClose, onTranscript }: { r: VRow; onClose: () => void; onTranscript: (id: string, text: string) => void }) {
+function VideoModal({ r, dims, onClose, onTranscript, onPatch }: {
+  r: VRow; dims: TagDim[]; onClose: () => void; onTranscript: (id: string, text: string) => void; onPatch: (id: string, patch: Partial<VRow>) => void
+}) {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState("")
   const [copied, setCopied] = useState(false)
@@ -130,6 +139,7 @@ function VideoModal({ r, onClose, onTranscript }: { r: VRow; onClose: () => void
             </table>
           </div>
         </div>
+        <TagEditor r={r} dims={dims} onPatch={onPatch} />
         <div style={{ marginTop: 16, borderTop: "1px solid var(--border-base, #e5e7eb)", paddingTop: 12 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
             <b>Lời thoại</b>
@@ -169,6 +179,8 @@ export function ContentVideoTab() {
   const [onlyRunning, setOnlyRunning] = useState(false)
   const [sortBy, setSortBy] = useState<SortKey>("spend")
   const [openId, setOpenId] = useState<string | null>(null)
+  const [tagFilter, setTagFilter] = useState<{ dim: string; v: string } | null>(null)
+  const [showTags, setShowTags] = useState(true)
 
   const load = useCallback(async (f: string, t: string) => {
     setLoading(true); setErr("")
@@ -209,26 +221,54 @@ export function ContentVideoTab() {
   }
   const setTranscript = (id: string, text: string) =>
     setData((d) => d && { ...d, rows: d.rows.map((r) => (r.video_id === id ? { ...r, transcript: text, transcript_at: new Date().toISOString() } : r)) })
+  const patchRow = (id: string, patch: Partial<VRow>) =>
+    setData((d) => d && { ...d, rows: d.rows.map((r) => (r.video_id === id ? { ...r, ...patch } : r)) })
+
+  // Lô AI gắn nhãn đang chạy: hỏi trạng thái 15 giây/lần, xong thì tải lại bảng
+  const [tagRun, setTagRun] = useState<TagRun | null>(null)
+  useEffect(() => { if (data?.tag_run) setTagRun(data.tag_run) }, [data])
+  useEffect(() => {
+    if (!tagRun?.running) return
+    const t = setTimeout(async () => {
+      try {
+        const st = await apiJson("/admin/ad-content/videos/tags/run")
+        setTagRun(st)
+        if (!st.running) load(from, to)
+      } catch { /* thử lại lượt sau */ }
+    }, 15000)
+    return () => clearTimeout(t)
+  }, [tagRun, load, from, to])
+  const startTagRun = async () => {
+    if (!window.confirm(`AI sẽ xem và gắn nhãn ${tagRun?.pending ?? ""} video đã chi từ 300k mà chưa có nhãn (tốn phí Gemini nhỏ, khoảng vài chục nghìn đồng cho vài trăm video). Chạy?`)) return
+    try { setTagRun(await apiJson("/admin/ad-content/videos/tags/run", "POST", {})) } catch (e: any) { setErr(e.message || "Không chạy được") }
+  }
 
   const all = data?.rows || []
   const pageName = (r: VRow) => r.page_name || r.page_id || "Chưa rõ"
-  const rows = useMemo(() => {
+  // base: lọc page/SP/người/đang chạy/tìm — dùng cho Phân tích nhãn (không lọc theo đánh giá để không méo tỷ lệ thắng)
+  const base = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    const list = all.filter((r) => {
+    return all.filter((r) => {
       if (page && pageName(r) !== page) return false
       if (mkt && !r.mkts.includes(mkt)) return false
       if (product && r.product_name !== product) return false
-      if (verdict && verdictOf(r).label !== verdict) return false
       if (onlyRunning && !r.running) return false
       if (!needle) return true
-      return [r.title, r.video_id, r.post_id, r.transcript, pageName(r), r.product_name].some((s) => (s || "").toLowerCase().includes(needle))
+      return [r.title, r.video_id, r.post_id, r.transcript, r.hook, pageName(r), r.product_name].some((s) => (s || "").toLowerCase().includes(needle))
+    })
+  }, [all, page, mkt, product, onlyRunning, q])
+  const rows = useMemo(() => {
+    const list = base.filter((r) => {
+      if (verdict && verdictOf(r).label !== verdict) return false
+      if (tagFilter && tagValue(r, tagFilter.dim) !== tagFilter.v) return false
+      return true
     })
     const val = (r: VRow): number =>
       sortBy === "pct" ? (r.spend >= MIN_SPEND && r.pct !== null ? r.pct : 9999)
         : sortBy === "uploaded_at" ? -(r.uploaded_at ? Date.parse(r.uploaded_at) : 0)
           : -(r[sortBy] ?? -1)
     return list.sort((a, b) => val(a) - val(b) || b.spend - a.spend)
-  }, [all, page, mkt, product, verdict, onlyRunning, q, sortBy])
+  }, [base, verdict, tagFilter, sortBy])
 
   const sum = rows.reduce((t, r) => ({ s: t.s + r.spend, o: t.o + r.orders, ds: t.ds + r.revenue }), { s: 0, o: 0, ds: 0 })
   const counts = rows.reduce((m, r) => { const k = verdictOf(r).label; m[k] = (m[k] || 0) + 1; return m }, {} as Record<string, number>)
@@ -238,7 +278,8 @@ export function ContentVideoTab() {
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "vi"))
   }
   const opened = openId ? all.find((r) => r.video_id === openId) || null : null
-  const hasFilter = !!(page || mkt || product || verdict || q || onlyRunning)
+  const hasFilter = !!(page || mkt || product || verdict || q || onlyRunning || tagFilter)
+  const dims = data?.tag_dims || []
 
   return (
     <div>
@@ -276,6 +317,14 @@ export function ContentVideoTab() {
         <Stat label="Kém / chưa ra đơn" value={String((counts["Kém"] || 0) + (counts["Chưa ra đơn"] || 0))} color="#991b1b" />
       </div>
 
+      {!!dims.length && (
+        <TagReport
+          rows={base} dims={dims} minSpend={data?.tag_min_spend || 300000} open={showTags} onToggle={() => setShowTags((x) => !x)}
+          active={tagFilter} onPick={(dim, v) => setTagFilter(tagFilter?.dim === dim && tagFilter.v === v ? null : { dim, v })}
+          run={tagRun} onRun={startTagRun} onOpen={setOpenId} product={product}
+        />
+      )}
+
       <div style={toolbarRow}>
         <select style={inp} aria-label="Page" value={page} onChange={(e) => setPage(e.target.value)}>
           <option value="">Mọi page</option>
@@ -296,8 +345,13 @@ export function ContentVideoTab() {
         <label style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
           <input type="checkbox" checked={onlyRunning} onChange={(e) => setOnlyRunning(e.target.checked)} /> Đang chạy
         </label>
-        <input style={{ ...inp, flex: "1 1 220px", minWidth: 180 }} placeholder="Tìm tiêu đề, lời thoại, ID video/bài" value={q} onChange={(e) => setQ(e.target.value)} />
-        {hasFilter && <button style={btn} onClick={() => { setPage(""); setMkt(""); setProduct(""); setVerdict(""); setQ(""); setOnlyRunning(false) }}>Xoá lọc</button>}
+        {tagFilter && (
+          <button style={{ ...btn, background: "#eef2ff", borderColor: "#c7d2fe", color: "#3730a3" }} onClick={() => setTagFilter(null)} title="Bỏ lọc nhãn">
+            {dimLabel(dims, tagFilter.dim)}: {valueLabel(dims, tagFilter.dim, tagFilter.v)} ✕
+          </button>
+        )}
+        <input style={{ ...inp, flex: "1 1 220px", minWidth: 180 }} placeholder="Tìm tiêu đề, lời thoại, câu mở, ID video/bài" value={q} onChange={(e) => setQ(e.target.value)} />
+        {hasFilter && <button style={btn} onClick={() => { setPage(""); setMkt(""); setProduct(""); setVerdict(""); setQ(""); setOnlyRunning(false); setTagFilter(null) }}>Xoá lọc</button>}
         <label>Sắp xếp{" "}
           <select style={inp} value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)}>
             <option value="spend">Chi nhiều</option>
@@ -328,6 +382,7 @@ export function ContentVideoTab() {
                   <td style={{ ...td, minWidth: 260, maxWidth: 380 }}>
                     <div style={clamp2} title={r.title || ""}>{r.title || <span style={sub}>Video chưa đặt tên</span>}</div>
                     <div style={sub}>{pageName(r)} · {r.product_name} · {r.length_s ?? "—"}s · đăng {dmy(r.uploaded_at)}{r.transcript ? " · có lời thoại" : ""}</div>
+                    <TagChips r={r} dims={dims} />
                     <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                       <Copy id={r.video_id} label="Video" />
                       {r.post_short && <Copy id={r.post_short} label="Bài" />}
@@ -363,10 +418,236 @@ export function ContentVideoTab() {
         Xem 3 giây, cảm xúc, bình luận, chia sẻ là số trọn đời của bài, không theo khoảng ngày.
       </div>
 
-      {opened && <VideoModal r={opened} onClose={() => setOpenId(null)} onTranscript={setTranscript} />}
+      {opened && <VideoModal r={opened} dims={dims} onClose={() => setOpenId(null)} onTranscript={setTranscript} onPatch={patchRow} />}
     </div>
   )
 }
+
+// ── Nhãn creative (lib/content-video-tag.ts): câu mở, góc bán, giọng, nguồn hình, câu chốt + độ dài tính từ length_s ──
+const LEN_DIM: TagDim = { key: "do_dai", label: "Độ dài", values: [["ngan", "Dưới 20 giây"], ["vua", "20–40 giây"], ["dai", "Trên 40 giây"]] }
+const MIN_SAMPLE = 5
+
+function tagValue(r: VRow, dim: string): string | null {
+  if (dim === "do_dai") return r.length_s === null || r.length_s === undefined ? null : r.length_s < 20 ? "ngan" : r.length_s <= 40 ? "vua" : "dai"
+  return r.tags?.[dim]?.v ?? null
+}
+const allDims = (dims: TagDim[]) => [...dims, LEN_DIM]
+const dimLabel = (dims: TagDim[], dim: string) => (dim === "nhom" ? "Nhóm" : allDims(dims).find((d) => d.key === dim)?.label || dim)
+const valueLabel = (dims: TagDim[], dim: string, v: string) =>
+  dim === "nhom" ? v : allDims(dims).find((d) => d.key === dim)?.values.find(([k]) => k === v)?.[1] || v
+const isWin = (r: VRow) => verdictOf(r).rank <= 1
+
+function TagChips({ r, dims }: { r: VRow; dims: TagDim[] }) {
+  const list = dims.filter((d) => r.tags?.[d.key])
+  if (!list.length && !r.tags?.nhom) return null
+  return (
+    <div style={{ display: "flex", gap: 4, flexWrap: "wrap", margin: "3px 0" }}>
+      {list.map((d) => {
+        const t = r.tags[d.key]
+        return (
+          <span key={d.key} title={`${d.label}${t.src === "human" ? " · người gắn" : " · AI gắn"}`}
+            style={{ ...chip, ...(t.src === "human" ? { borderColor: "#6366f1", color: "#3730a3" } : {}) }}>
+            {valueLabel(dims, d.key, t.v)}
+          </span>
+        )
+      })}
+      {r.tags?.nhom && <span style={{ ...chip, background: "#fef3c7", borderColor: "#fde68a", color: "#92400e" }} title="Nhóm biến thể">Nhóm {r.tags.nhom.v}</span>}
+    </div>
+  )
+}
+
+function TagEditor({ r, dims, onPatch }: { r: VRow; dims: TagDim[]; onPatch: (id: string, patch: Partial<VRow>) => void }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState("")
+  const [nhom, setNhom] = useState(r.tags?.nhom?.v || "")
+  useEffect(() => { setNhom(r.tags?.nhom?.v || "") }, [r.video_id])
+
+  const save = async (dim: string, value: string) => {
+    setErr("")
+    try {
+      await apiJson("/admin/ad-content/videos/tags", "PATCH", { video_id: r.video_id, dim, value })
+      const tags = { ...(r.tags || {}) }
+      if (value) tags[dim] = { v: value, src: "human" }
+      else delete tags[dim]
+      onPatch(r.video_id, { tags })
+    } catch (e: any) {
+      setErr(e.message || "Không lưu được nhãn")
+    }
+  }
+  const runAi = async () => {
+    setBusy(true); setErr("")
+    try {
+      const d = await apiJson("/admin/ad-content/videos/tags", "POST", { video_id: r.video_id })
+      if (d) onPatch(r.video_id, { tags: d.tags, hook: d.hook, reason: d.reason, tagged_at: d.tagged_at, tag_error: d.tag_error })
+    } catch (e: any) {
+      setErr(e.message || "AI không gắn được nhãn")
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div style={{ marginTop: 16, borderTop: "1px solid var(--border-base, #e5e7eb)", paddingTop: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+        <b>Nhãn</b>
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          {r.tagged_at && <span style={sub}>AI gắn lúc {dt(r.tagged_at)}</span>}
+          <button style={btn} disabled={busy} onClick={runAi}>{busy ? "AI đang xem video..." : r.tagged_at ? "AI gắn lại" : "AI gắn nhãn"}</button>
+        </div>
+      </div>
+      {err && <div style={{ ...notice, background: "#fef2f2", borderColor: "#fecaca", color: "#991b1b" }}>{err}</div>}
+      {r.tag_error && !err && <div style={{ ...notice, background: "#fef2f2", borderColor: "#fecaca", color: "#991b1b" }}>Lần AI gắn trước lỗi: {r.tag_error}</div>}
+      {r.hook && <div style={{ marginBottom: 8 }}><span style={sub}>Câu mở: </span><b>{r.hook}</b></div>}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(220px, 1fr))", gap: 8 }}>
+        {dims.map((d) => {
+          const t = r.tags?.[d.key]
+          return (
+            <label key={d.key} style={{ display: "grid", gap: 3 }}>
+              <span style={sub}>{d.label}{t ? (t.src === "human" ? " · người gắn" : " · AI gắn") : ""}</span>
+              <select style={{ ...inp, ...(t?.src === "human" ? { borderColor: "#6366f1" } : {}) }} value={t?.v || ""} onChange={(e) => save(d.key, e.target.value)}>
+                <option value="">Chưa gắn</option>
+                {d.values.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              </select>
+            </label>
+          )
+        })}
+        <label style={{ display: "grid", gap: 3 }}>
+          <span style={sub}>Nhóm biến thể (cùng thân, khác câu mở)</span>
+          <input style={inp} value={nhom} maxLength={60} placeholder="vd: thân VD2307.3"
+            onChange={(e) => setNhom(e.target.value)}
+            onBlur={() => { if (nhom.trim() !== (r.tags?.nhom?.v || "")) save("nhom", nhom.trim()) }} />
+        </label>
+      </div>
+      {r.reason && <div style={{ ...sub, marginTop: 8, lineHeight: 1.5 }}>AI giải thích: {r.reason}</div>}
+      <div style={{ ...sub, marginTop: 6 }}>Nhãn người sửa có viền tím, AI chạy lại không ghi đè.</div>
+    </div>
+  )
+}
+
+type Cell = { n: number; win: number; s: number; o: number; ds: number }
+const zero = (): Cell => ({ n: 0, win: 0, s: 0, o: 0, ds: 0 })
+
+function TagReport({ rows, dims, minSpend, open, onToggle, active, onPick, run, onRun, onOpen, product }: {
+  rows: VRow[]; dims: TagDim[]; minSpend: number; open: boolean; onToggle: () => void
+  active: { dim: string; v: string } | null; onPick: (dim: string, v: string) => void
+  run: TagRun | null; onRun: () => void; onOpen: (id: string) => void; product: string
+}) {
+  const { has, isSuper } = useCurrentPermissions()
+  const canRun = isSuper || has("page.bao-cao.camp-control")
+  const tested = rows.filter((r) => r.spend >= minSpend)
+  const tagged = tested.filter((r) => dims.some((d) => r.tags?.[d.key]))
+  const wins = tested.filter(isWin).length
+  const baseRate = tested.length ? wins / tested.length : 0
+
+  const table = (d: TagDim) => {
+    const m = new Map<string, Cell>()
+    for (const r of tested) {
+      const k = tagValue(r, d.key) ?? ""
+      const c = m.get(k) || (m.set(k, zero()), m.get(k)!)
+      c.n++; c.s += r.spend; c.o += r.orders; c.ds += r.revenue
+      if (isWin(r)) c.win++
+    }
+    const vals: [string, string][] = [...d.values, ["", "Chưa gắn"]]
+    const list = vals.map(([k, l]) => ({ k, l, c: m.get(k) || zero() })).filter((x) => x.c.n > 0)
+    const best = list.filter((x) => x.k && x.c.n >= MIN_SAMPLE).sort((a, b) => b.c.win / b.c.n - a.c.win / a.c.n)[0]
+    return { list, best: best && best.c.win / best.c.n > baseRate ? best.k : null }
+  }
+
+  // So cặp: video cùng nhóm biến thể (người gõ ở ô Nhóm)
+  const groups = new Map<string, VRow[]>()
+  for (const r of rows) {
+    const g = r.tags?.nhom?.v
+    if (g) groups.set(g, [...(groups.get(g) || []), r])
+  }
+  const pairs = [...groups.entries()].filter(([, l]) => l.length >= 2)
+
+  return (
+    <div style={{ border: "1px solid var(--border-base, #e5e7eb)", borderRadius: 10, padding: 12, marginBottom: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <button style={{ ...btn, border: 0, background: "none", padding: 0, fontWeight: 700, fontSize: 14 }} onClick={onToggle} aria-expanded={open}>
+          {open ? "▾" : "▸"} Phân tích nhãn: yếu tố nào làm video thắng
+        </button>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={sub}>
+            {tested.length} video chi từ {tr(minSpend)} · {tagged.length} có nhãn · {wins} thắng ({Math.round(baseRate * 100)}%)
+          </span>
+          {run?.running
+            ? <span style={{ ...sub, color: "#3730a3" }}>AI đang gắn nhãn {run.done}/{run.total}{run.errors ? ` · ${run.errors} lỗi` : ""}</span>
+            : canRun && !!run?.pending && <button style={btn} onClick={onRun}>AI gắn nhãn {run.pending} video còn thiếu</button>}
+        </div>
+      </div>
+      {open && (
+        <>
+          {run && !run.running && run.last_error && <div style={{ ...notice, marginTop: 8 }}>Lô gắn nhãn gần nhất có lỗi: {run.last_error}</div>}
+          {!product && <div style={{ ...sub, marginTop: 6 }}>Nên chọn một sản phẩm ở bộ lọc bên dưới: mỗi sản phẩm thắng vì lý do khác nhau, gộp lại dễ ra kết luận sai.</div>}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px, 1fr))", gap: 10, marginTop: 10 }}>
+            {allDims(dims).map((d) => {
+              const { list, best } = table(d)
+              return (
+                <div key={d.key} style={{ border: "1px solid var(--border-base, #f3f4f6)", borderRadius: 8, padding: 8, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{d.label}</div>
+                  <table style={{ ...tbl, fontSize: 12 }}>
+                    <thead>
+                      <tr>
+                        {["", "Video", "Thắng", "Chi", "Đơn", "%"].map((h, i) => <th key={i} style={{ ...th, padding: "3px 4px", textAlign: i ? "right" : "left" }}>{h}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {list.map(({ k, l, c }) => {
+                        const few = c.n < MIN_SAMPLE
+                        const on = active?.dim === d.key && active.v === k
+                        const rate = Math.round((c.win / c.n) * 100)
+                        return (
+                          <tr key={k || "_"} style={{ opacity: few || !k ? 0.55 : 1, cursor: k ? "pointer" : "default", background: on ? "#eef2ff" : undefined }}
+                            onClick={() => k && onPick(d.key, k)} title={few ? "Dưới 5 video, chưa đủ mẫu để kết luận" : k ? "Bấm để lọc bảng theo nhãn này" : ""}>
+                            <td style={{ ...td, padding: "3px 4px" }}>{best === k ? "★ " : ""}{l}</td>
+                            <td style={{ ...td, ...right, padding: "3px 4px" }}>{c.n}</td>
+                            <td style={{ ...td, ...right, padding: "3px 4px", fontWeight: 600, color: best === k ? "#166534" : undefined }}>{c.win} · {rate}%</td>
+                            <td style={{ ...td, ...right, padding: "3px 4px" }}>{tr(c.s)}</td>
+                            <td style={{ ...td, ...right, padding: "3px 4px" }}>{num(c.o)}</td>
+                            <td style={{ ...td, ...right, padding: "3px 4px" }}>{c.ds ? `${Math.round((c.s / c.ds) * 100)}%` : "—"}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            })}
+          </div>
+          {!!pairs.length && (
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>So cặp trong nhóm biến thể (cùng thân, khác câu mở: bằng chứng chắc nhất)</div>
+              {pairs.map(([g, list]) => (
+                <div key={g} style={{ marginBottom: 8 }}>
+                  <div style={sub}>Nhóm {g}</div>
+                  <table style={{ ...tbl, fontSize: 12 }}>
+                    <tbody>
+                      {[...list].sort((a, b) => (a.pct ?? 999) - (b.pct ?? 999)).map((r) => (
+                        <tr key={r.video_id} style={{ cursor: "pointer" }} onClick={() => onOpen(r.video_id)}>
+                          <td style={{ ...td, padding: "3px 4px", width: 90 }}><Badge v={verdictOf(r)} /></td>
+                          <td style={{ ...td, padding: "3px 4px" }}>{r.hook || r.title || r.video_id}</td>
+                          <td style={{ ...td, ...right, padding: "3px 4px" }}>{tr(r.spend)}</td>
+                          <td style={{ ...td, ...right, padding: "3px 4px" }}>{num(r.orders)} đơn</td>
+                          <td style={{ ...td, ...right, padding: "3px 4px" }}>{r.pct === null ? "—" : `${r.pct}%`}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          )}
+          <div style={{ ...sub, marginTop: 8, lineHeight: 1.6 }}>
+            Chỉ tính video chi từ {tr(minSpend)} trong khoảng ngày đang chọn (nên chọn "Từ 20/7"). Thắng = Tốt hoặc Triển vọng (≤ {TARGET_PCT}%, chi từ 2tr).
+            ★ = tỷ lệ thắng cao nhất trong chiều đó, từ {MIN_SAMPLE} video trở lên và cao hơn tỷ lệ chung. Dòng mờ là ít mẫu hoặc chưa gắn. Bấm một dòng để lọc bảng video.
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+const chip: React.CSSProperties = { fontSize: 11, padding: "1px 7px", borderRadius: 999, border: "1px solid var(--border-base, #e5e7eb)", background: "var(--bg-subtle, #f9fafb)", color: "var(--fg-subtle, #4b5563)", whiteSpace: "nowrap" }
 
 function Stat({ label, value, color }: { label: string; value: string; color?: string }) {
   return (

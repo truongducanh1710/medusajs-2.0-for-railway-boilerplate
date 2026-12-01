@@ -354,6 +354,9 @@ export default defineMiddlewares({
     // Theo video: đồng bộ chỉ đọc FB; lời thoại gọi Gemini (tốn phí nhỏ, chỉ khi bấm)
     { matcher: "/admin/ad-content/videos/sync", method: ["POST"], middlewares: [requirePerm("page.bao-cao.view")] },
     { matcher: "/admin/ad-content/videos/transcript", method: ["POST"], middlewares: [requirePerm("page.bao-cao.view")] },
+    // Nhãn creative theo video: sửa nhãn / AI gắn 1 video = view; chạy lô AI cho mọi video (tốn phí Gemini) = camp-control
+    { matcher: "/admin/ad-content/videos/tags", method: ["POST", "PATCH"], middlewares: [requirePerm("page.bao-cao.view")] },
+    { matcher: "/admin/ad-content/videos/tags/run", method: ["POST"], middlewares: [requirePerm("page.bao-cao.camp-control")] },
     { matcher: "/admin/pancake-sync/report/camp-control*", method: ["POST", "PATCH", "DELETE"], middlewares: [requirePerm("page.bao-cao.camp-control")] },
     { matcher: "/admin/pancake-sync/report/camp-control*", method: ["GET"], middlewares: [requirePerm("page.bao-cao.view")] },
     { matcher: "/admin/pancake-sync/report/camp-control/verify", method: ["GET"], middlewares: [requirePerm("page.bao-cao.view")] },
