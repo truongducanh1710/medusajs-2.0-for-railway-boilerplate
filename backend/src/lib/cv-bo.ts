@@ -61,6 +61,10 @@ export const BASE = 300_000
 // User 28/11: chỉ tăng ngân sách khi CPC hôm nay ≤20k; tạm không test lại bộ từng thắng trên ADS342
 export const RAISE_CPC_MAX = 20_000
 export const RETEST_SKIP_ACC = "ADS342"
+// User 1/12 "sửa luật chặn trùng kệ" (care/_kh0112*.mjs): kệ sống nhờ 1 bài (VID24.6) mà Kiên (ADS348) + ANHNT (ADS329) cũng chạy
+// → luật chặn trùng làm bộ thắng duy nhất của kệ đứng 0 camp từ 20/11. SP trong danh sách này chỉ chặn TÀI KHOẢN mà MKT khác
+// đang chạy bài đó (3 ngày có chi), vẫn bật lại / lên mới ở tài khoản khác. SP khác giữ chặn cả bộ.
+export const BUSY_BY_ACC = new Set(["KGV"])
 export const TARGET: Record<string, number> = { TEST: 1, WIN: 2, SCALE: 2, GIU1: 1, NGHI: 0, QUEUE: 0, TRUOT: 0, HOAN: 0 }
 // User 22/11 "siết lại bộ scale" (DANHGIA_9010_2211.md): 27/39 camp mới CV là để lấp SCALE lên 6, camp mới ≤7 ngày của bộ SCALE
 // 19,5tr ở 44% (camp cũ cùng bộ 23%), camp thứ 4–6 ra 40%; SCALE lật 12 lên / 8 về trong 12 ngày.
@@ -788,14 +792,18 @@ export async function runNight(st: CvBoSetting, userModule?: any) {
   }
   // User 9/11: không lên trùng bài MKT khác đang chạy (Kiên chạy hộp nhựa 0303.1…, VID24.6 kệ) — 3 ngày gần nhất có chi
   const { rows: busyRows } = await pool.query(
-    `SELECT DISTINCT m.post_id FROM mkt_ads_cost_ad a JOIN ad_video_map m ON m.ad_id = a.ad_id
+    `SELECT DISTINCT m.post_id, a.ad_account_id FROM mkt_ads_cost_ad a JOIN ad_video_map m ON m.ad_id = a.ad_id
       WHERE a.deleted_at IS NULL AND a.date >= $1::date AND a.spend > 0 AND NOT (a.mkt_name = ANY($2)) AND m.post_id IS NOT NULL`,
     [addD(today, -2), MKTS]).catch(() => ({ rows: [] as any[] }))
   const busyPosts = new Set<string>(busyRows.map((r: any) => String(r.post_id)))
-  const busyOf = (b: BoRow) => {
-    const posts: any[] = D.sets.get(b.key)?.posts || (Array.isArray((b as any).posts) ? (b as any).posts : [])
-    return posts.map((p) => String(p.post)).filter((p) => busyPosts.has(p))
-  }
+  const busyAccByPost = new Map<string, Set<string>>()
+  for (const r of busyRows as any[]) { const acc = "act_" + String(r.ad_account_id || "").replace(/^act_/, ""); const x = busyAccByPost.get(String(r.post_id)) || new Set<string>(); x.add(acc); busyAccByPost.set(String(r.post_id), x) }
+  const postsOf = (b: BoRow): any[] => D.sets.get(b.key)?.posts || (Array.isArray((b as any).posts) ? (b as any).posts : [])
+  const busyOf = (b: BoRow) => postsOf(b).map((p) => String(p.post)).filter((p) => busyPosts.has(p))
+  // Tài khoản (act_…) mà MKT khác đang chạy bài của bộ — dùng cho SP trong BUSY_BY_ACC
+  const busyAccOf = (b: BoRow) => { const s = new Set<string>(); for (const p of postsOf(b)) for (const a of busyAccByPost.get(String(p.post)) || []) s.add(a); return s }
+  const accCodes = (s: Set<string>) => Object.entries(ACCOUNTS).filter(([, id]) => s.has(id)).map(([k]) => k)
+  const accLabel = (s: Set<string>) => [...s].map((id) => Object.entries(ACCOUNTS).find(([, v]) => v === id)?.[0] || id).join(", ")
   const lenLogs = await loggedToday("len", today, dry)
   const testLogs = await loggedToday("state", today, dry, undefined, "%Chờ test → Đang test%")
   for (const P of PRODUCTS.filter((x) => ON.has(x.key))) {
@@ -848,13 +856,17 @@ export async function runNight(st: CvBoSetting, userModule?: any) {
       let need = Math.min(target - keep.length, Math.max(0, st.max_camps - total))
       if (needOld <= 0) continue
       const bz = busyOf(b)
-      if (bz.length) { out.push(`${b.name} không bù camp: bài ${bz.join(", ")} MKT khác đang chạy`); continue }
+      const byAcc = BUSY_BY_ACC.has(P.key)
+      const bzAcc = bz.length && byAcc ? busyAccOf(b) : new Set<string>()
+      if (bz.length && !byAcc) { out.push(`${b.name} không bù camp: bài ${bz.join(", ")} MKT khác đang chạy`); continue }
+      if (bz.length) out.push(`${b.name}: MKT khác đang chạy bài ở ${accLabel(bzAcc)} → chỉ bù ở tài khoản khác`)
       // Thiếu → bật lại camp cũ của bộ trước (tắt ≤14 ngày, lần chạy gần nhất không quá 40%, không phải người vừa tắt)
       const R = ruleOf(P.key)
       const reviveMax = (b.state === "WIN" || b.state === "SCALE") ? R.reviveMaxPct : DEFAULT_RULE.reviveMaxPct
       const cands: CampInfo[] = []
       for (const c of sc) {
         if (keep.includes(c) || c.retired || c.fb_status !== "PAUSED" || !c.last || c.last < addD(today, -14)) continue
+        if (bzAcc.has(c.acc)) continue
         const x = D.sum(c.id, addD(c.last, -2), c.last)
         if (reviveMax !== null && x.s > 0 && pctOf(x.s, x.ds) > reviveMax) continue
         cands.push(c)
@@ -887,8 +899,8 @@ export async function runNight(st: CvBoSetting, userModule?: any) {
       const cap = allowNew ? maxNew - reserveTest : Math.min(maxNew, BAD_NEW_MAX)
       let setNew = 0
       while (need > 0 && setNew < setMax && newCount < cap && total < st.max_camps) {
-        const acc = await pickAccount(b.key, D, boAcc, excl, P)
-        if (!acc) { out.push(`không có tài khoản hợp lệ cho ${b.name}`); break }
+        const acc = await pickAccount(b.key, D, boAcc, excl, P, accCodes(bzAcc))
+        if (!acc) { out.push(`không có tài khoản hợp lệ cho ${b.name}${bzAcc.size ? ` (trừ ${accLabel(bzAcc)} MKT khác đang chạy)` : ""}`); break }
         const id = await launchCamp({ bo: b, acc, start: tomorrow, suffix: `B${sc.length + 1 + (newCount - newToday)}`, kieu: b.state === "TEST" ? "test" : "nhan",
           reason: `Bộ ${b.name} ${STATE_LABEL[b.state]}: cần ${target} camp, đang có ${target - need}`, excl, dry })
         if (!id) break
@@ -904,14 +916,16 @@ export async function runNight(st: CvBoSetting, userModule?: any) {
       .sort((a, b) => (Number(b.prio || 0) - Number(a.prio || 0)) || (() => { const x = D.sumSet(a.key, addD(today, -DATA_DAYS), today), y = D.sumSet(b.key, addD(today, -DATA_DAYS), today); return pctOf(x.s, x.ds) - pctOf(y.s, y.ds) })())
     for (const b of queue) {
       if (!(testsToday < testMax && total < st.max_camps && (fixedTest || (allowNew && newCount < maxNew)))) break
-      if (busyOf(b).length) { out.push(`bỏ qua test ${b.name}: bài MKT khác đang chạy`); continue }
+      const tByAcc = BUSY_BY_ACC.has(P.key)
+      if (busyOf(b).length && !tByAcc) { out.push(`bỏ qua test ${b.name}: bài MKT khác đang chạy`); continue }
+      const tBusy = tByAcc ? busyAccOf(b) : new Set<string>()
       const sc = (D.sets.get(b.key)?.camps || []).map((id) => D.camps.get(id)!)
       // User 28/11 "2 ok": tạm dừng test lại bộ từng thắng trên ADS342 (27/11 2/2 trượt, CPM 490k–1,1tr) — nhường chỗ test video mới
-      const old = sc.filter((c) => !c.retired && c.fb_status === "PAUSED" && c.last && c.last >= addD(today, -14) && c.acc !== ACCOUNTS[RETEST_SKIP_ACC])
+      const old = sc.filter((c) => !c.retired && c.fb_status === "PAUSED" && c.last && c.last >= addD(today, -14) && c.acc !== ACCOUNTS[RETEST_SKIP_ACC] && !tBusy.has(c.acc))
       let ok = false
       if (old.length) { planBat.push(old[0]); ok = true }
       else {
-        const acc = await pickAccount(b.key, D, boAcc, excl, P, [RETEST_SKIP_ACC])
+        const acc = await pickAccount(b.key, D, boAcc, excl, P, [RETEST_SKIP_ACC, ...accCodes(tBusy)])
         if (!acc) out.push(`không test lại ${b.name}: không có tài khoản hợp lệ ngoài ${RETEST_SKIP_ACC}`)
         if (acc) { ok = !!(await launchCamp({ bo: b, acc, start: tomorrow, suffix: `T${sc.length + 1}`, kieu: "test", reason: `Test lại bộ ${b.name} (từng thắng, lâu chưa chạy)`, excl, dry })); if (ok) { newCount++; aliveByAcc.set(acc.id, (aliveByAcc.get(acc.id) || 0) + 1); boAccNew.set(b.key + "|" + acc.id, (boAccNew.get(b.key + "|" + acc.id) || 0) + 1) } }
       }
