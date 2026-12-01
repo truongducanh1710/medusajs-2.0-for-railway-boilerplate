@@ -57,7 +57,7 @@ function loadSaved(
     shipFee: 27000,
     codFee: 0,
     packFee: 5300,
-    targetLng: 20,
+    targetLng: 15,
   };
   try {
     const raw = window.localStorage.getItem(storageKey(caseId));
