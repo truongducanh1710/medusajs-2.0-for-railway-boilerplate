@@ -331,12 +331,12 @@ function freeShipLine(product: HttpTypes.StoreProduct) {
 }
 
 // Section: Final CTA — scroll-to-buy anchor
-function FinalCTA({ product, digital }: { product: HttpTypes.StoreProduct; region: HttpTypes.StoreRegion; digital?: boolean }) {
+function FinalCTA({ product, digital, preorder }: { product: HttpTypes.StoreProduct; region: HttpTypes.StoreRegion; digital?: boolean; preorder?: boolean }) {
   return (
     <div className="py-8 sm:py-12 bg-gradient-to-r from-blue-950 to-blue-900 text-white">
       <div className="max-w-2xl mx-auto px-4 text-center">
         <h2 className="text-xl sm:text-2xl font-extrabold mb-2">{product.title}</h2>
-        <p className="text-blue-200 mb-4 sm:mb-6">{digital ? "Nhận PDF + video qua email ngay sau khi chuyển khoản" : "Đừng bỏ lỡ — Còn hàng có hạn"}</p>
+        <p className="text-blue-200 mb-4 sm:mb-6">{digital ? "Nhận PDF + video qua email ngay sau khi chuyển khoản" : preorder ? "Đặt trước giá ưu đãi · thanh toán khi nhận hàng" : "Đừng bỏ lỡ — Còn hàng có hạn"}</p>
         <a
           href="#bundle-selector"
           className="block w-full bg-orange-500 hover:bg-orange-600 active:bg-orange-700 text-white font-black text-lg sm:text-xl py-4 px-10 rounded-2xl transition-colors shadow-lg"
@@ -353,7 +353,7 @@ function FinalCTA({ product, digital }: { product: HttpTypes.StoreProduct; regio
             </>
           ) : (
             <>
-              <span>{freeShipLine(product)}</span>
+              <span>{preorder ? "🚚 Miễn phí giao hàng" : freeShipLine(product)}</span>
               <span>🔄 Đổi trả 7 ngày</span>
             </>
           )}
@@ -401,6 +401,10 @@ const ProductTemplate: React.FC<Props> = ({ product, region, countryCode }) => {
   const currency = region.currency_code?.toUpperCase() || "VND"
 
   const isDigitalProduct = product.metadata?.digital_delivery === true || product.metadata?.digital_delivery === "true"
+  // Pre-order (1688 test items, not in stock): no "in stock" badge, no placeholder rating,
+  // and the delivery box states the wait + COD only instead of the generic 1–4 day promise
+  const isPreorder = product.metadata?.preorder === true || product.metadata?.preorder === "true"
+  const preorderEta = meta(product, "preorder_eta") || "10–15 ngày"
 
   const pageContent =
     typeof product.metadata?.page_content === "string"
@@ -476,7 +480,11 @@ const ProductTemplate: React.FC<Props> = ({ product, region, countryCode }) => {
               let reviews: { rating: number }[] = []
               try { reviews = JSON.parse(meta(product, "reviews") || "[]") } catch {}
               const total = reviews.length
-              if (isDigitalProduct && total === 0) return null
+              if ((isDigitalProduct || isPreorder) && total === 0) {
+                return isPreorder ? (
+                  <div><span className="inline-block text-sm font-bold text-white bg-orange-500 rounded-full px-3 py-1">⏳ Hàng đặt trước · giao dự kiến {preorderEta}</span></div>
+                ) : null
+              }
               const avg = total > 0
                 ? (reviews.reduce((s, r) => s + r.rating, 0) / total).toFixed(1)
                 : "4.8"
@@ -487,7 +495,7 @@ const ProductTemplate: React.FC<Props> = ({ product, region, countryCode }) => {
                   <span className="text-orange-400 text-base">{"★".repeat(stars)}{"☆".repeat(5 - stars)}</span>
                   <span className="text-sm font-bold text-gray-800">{avg}</span>
                   <span className="text-sm text-gray-400">({displayTotal.toLocaleString("vi-VN")} đánh giá)</span>
-                  {!isDigitalProduct && <span className="text-sm text-green-600 font-semibold">● Còn hàng</span>}
+                  {!isDigitalProduct && !isPreorder && <span className="text-sm text-green-600 font-semibold">● Còn hàng</span>}
                 </div>
               )
             })()}
@@ -536,6 +544,12 @@ const ProductTemplate: React.FC<Props> = ({ product, region, countryCode }) => {
               {/* Printed calendar is COD only, download is QR transfer only (user 28/11) */}
               <div className="flex gap-2 items-start"><span className="flex-shrink-0">📦</span><span><strong>Lịch in:</strong> giao tận nhà 3–5 ngày, nhận hàng mới trả tiền (COD); PDF + video gửi email khi lịch tới</span></div>
               <div className="flex gap-2 items-start"><span className="flex-shrink-0">📧</span><span><strong>Bản tải về:</strong> chuyển khoản QR, PDF + video gửi email ngay</span></div>
+            </div>
+            ) : isPreorder ? (
+            <div className="bg-orange-50 rounded-xl p-3 sm:p-4 text-xs sm:text-sm space-y-2">
+              <div className="flex gap-2 items-start"><span className="flex-shrink-0">⏳</span><span><strong>Đặt trước:</strong> hàng đang về kho, giao dự kiến sau {preorderEta}. Shop gọi xác nhận trước khi gửi.</span></div>
+              <div className="flex gap-2 items-start"><span className="flex-shrink-0">💵</span><span><strong>Thanh toán:</strong> khi nhận hàng (COD), được kiểm tra hàng trước</span></div>
+              <div className="flex gap-2 items-start"><span className="flex-shrink-0">🚚</span><span><strong>Miễn phí giao hàng</strong> toàn quốc</span></div>
             </div>
             ) : (
             <div className="bg-blue-50 rounded-xl p-3 sm:p-4 text-xs sm:text-sm space-y-2">
@@ -601,7 +615,7 @@ const ProductTemplate: React.FC<Props> = ({ product, region, countryCode }) => {
       )}
 
       {/* Final CTA */}
-      <FinalCTA product={product} region={region} digital={isDigitalProduct} />
+      <FinalCTA product={product} region={region} digital={isDigitalProduct} preorder={isPreorder} />
 
       {/* Related Products — hidden for digital products (off-audience) */}
       {!isDigitalProduct && <div className="py-12 bg-gray-50">

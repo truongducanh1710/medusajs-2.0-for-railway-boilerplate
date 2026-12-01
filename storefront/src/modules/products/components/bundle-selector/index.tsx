@@ -622,6 +622,11 @@ export default function BundleSelector({ product, region }: Props) {
             { icon: "🎬", line1: "27 video", line2: "bài giảng" },
             { icon: "🔤", line1: "Song ngữ", line2: "Việt – Anh" },
             activeShips ? { icon: "💵", line1: "Nhận hàng", line2: "mới trả tiền" } : { icon: "🔒", line1: "Chuyển khoản", line2: "QR" },
+          ] : (product.metadata?.preorder === true || product.metadata?.preorder === "true") ? [
+            { icon: "⏳", line1: "Đặt trước", line2: "giao sau" },
+            { icon: "🚚", line1: "Miễn phí", line2: "giao hàng" },
+            { icon: "💵", line1: "Nhận hàng", line2: "mới trả tiền" },
+            { icon: "🔄", line1: "Đổi trả", line2: "7 ngày" },
           ] : [
             { icon: "⭐", line1: "4.8/5", line2: "Đánh giá" },
             { icon: "🔄", line1: "Đổi trả", line2: "7 ngày" },
