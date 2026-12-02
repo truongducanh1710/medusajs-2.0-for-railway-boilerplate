@@ -1203,7 +1203,7 @@ export default function SimpleCheckout({
                   {isDigital && <span className="block text-[11px] font-normal text-gray-600">PDF + video gửi email sau khi nhận lịch</span>}
                   {codGifts.length > 0 && <span className="block text-[11px] font-semibold text-green-700">🎁 Tặng {codGifts.map((g) => g.name).join(" + ")}</span>}
                 </span>
-                <span className="text-[11px] text-gray-500">Kiểm tra rồi trả</span>
+                <span className="text-[11px] text-gray-500">Trả tiền cho shipper</span>
               </label>
               {sepayAllowed && <label className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border-2 cursor-pointer ${payment === "sepay" ? "border-blue-600 bg-blue-50" : "border-gray-200"}`}>
                 <input type="radio" name="payment" value="sepay" checked={payment === "sepay"} onChange={() => setPayment("sepay")} className="accent-blue-600" />
