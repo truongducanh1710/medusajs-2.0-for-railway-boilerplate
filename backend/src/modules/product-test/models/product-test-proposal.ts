@@ -5,6 +5,7 @@ const ProductTestProposal = model.define("product_test_proposal", {
   case_id: model.text(),
   usp: model.text().nullable(),
   combo_json: model.text().nullable(),
+  combo_detail: model.json().nullable(),
   sale_price: model.number().nullable(),
   gift_name: model.text().nullable(),
   promo_title: model.text().nullable(),

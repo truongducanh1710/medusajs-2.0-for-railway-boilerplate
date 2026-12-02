@@ -298,6 +298,7 @@ export default defineMiddlewares({
     { matcher: "/admin/product-tests", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
     { matcher: "/admin/product-tests/facets*", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
     { matcher: "/admin/product-tests/purchasers", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
+    { matcher: "/admin/product-tests/gift-catalog", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
     { matcher: "/admin/product-tests/campaign-metrics", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
     { matcher: "/admin/product-tests/:id", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
     { matcher: "/admin/product-tests/:id/daily-results", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },

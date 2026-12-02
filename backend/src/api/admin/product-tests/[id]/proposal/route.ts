@@ -22,6 +22,44 @@ import {
   vnd,
 } from "../../_milestones";
 
+const num = (v: any, max = 1e10) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 && n <= max ? n : 0;
+};
+const str = (v: any, max = 200) => String(v ?? "").trim().slice(0, max);
+
+/**
+ * Combo breakdown from the Tạm tính combo calculator: per tier the main
+ * product qty + gifts (with unit cost), plus the shared calculator inputs.
+ * Whitelisted field by field so the column can never hold arbitrary JSON.
+ * `undefined` = field absent from the request → keep the stored value.
+ */
+function cleanComboDetail(raw: any): object | null | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== "object") return null;
+  const tiers = Array.isArray(raw.tiers) ? raw.tiers.slice(0, 3) : [];
+  return {
+    tiers: tiers.map((t: any) => ({
+      qty: num(t?.qty, 1000),
+      sale: num(t?.sale),
+      mix: num(t?.mix, 100),
+      gifts: (Array.isArray(t?.gifts) ? t.gifts.slice(0, 10) : [])
+        .map((g: any) => ({
+          code: str(g?.code, 50) || null,
+          name: str(g?.name),
+          qty: num(g?.qty, 1000),
+          unit_cost: num(g?.unit_cost),
+        }))
+        .filter((g: any) => g.name),
+    })),
+    return_rate: num(raw.return_rate, 100),
+    ship_fee: num(raw.ship_fee),
+    cod_fee: num(raw.cod_fee),
+    pack_fee: num(raw.pack_fee),
+    target_lng: num(raw.target_lng, 100),
+  };
+}
+
 export async function PUT(req: MedusaRequest, res: MedusaResponse) {
   const client = await getPool().connect();
   try {
@@ -71,7 +109,7 @@ export async function PUT(req: MedusaRequest, res: MedusaResponse) {
       await client.query("ROLLBACK");
       return res.status(400).json({ error: "Hồ sơ đã kết luận, đề xuất đã bị khóa" });
     }
-    const values = [
+    const values: any[] = [
       req.params.id,
       cleanText(body.usp),
       cleanText(body.combo_json),
@@ -83,12 +121,21 @@ export async function PUT(req: MedusaRequest, res: MedusaResponse) {
       cleanText(body.landing_url, 2000),
       cleanText(body.note),
     ];
+    const comboDetail = cleanComboDetail(body.combo_detail);
+    // $12 = new combo_detail JSON (or NULL); $13 = whether the request carried
+    // it at all — older clients that omit the field must not wipe it.
+    values.push(
+      comboDetail ? JSON.stringify(comboDetail) : null,
+      comboDetail !== undefined,
+    );
     const result = await client.query(
-      `INSERT INTO product_test_proposal (id,case_id,usp,combo_json,sale_price,gift_name,promo_title,ad_content,reference_link,landing_url,note)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+      `INSERT INTO product_test_proposal (id,case_id,usp,combo_json,sale_price,gift_name,promo_title,ad_content,reference_link,landing_url,note,combo_detail)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb)
        ON CONFLICT (case_id) DO UPDATE SET usp=EXCLUDED.usp,combo_json=EXCLUDED.combo_json,sale_price=EXCLUDED.sale_price,
        gift_name=EXCLUDED.gift_name,promo_title=EXCLUDED.promo_title,ad_content=EXCLUDED.ad_content,reference_link=EXCLUDED.reference_link,
-       landing_url=EXCLUDED.landing_url,note=EXCLUDED.note,updated_at=now() RETURNING *`,
+       landing_url=EXCLUDED.landing_url,note=EXCLUDED.note,
+       combo_detail=CASE WHEN $13::boolean THEN EXCLUDED.combo_detail ELSE product_test_proposal.combo_detail END,
+       updated_at=now() RETURNING *`,
       [`ptpr_${ulid().toLowerCase()}`, ...values],
     );
     const saved = result.rows[0];

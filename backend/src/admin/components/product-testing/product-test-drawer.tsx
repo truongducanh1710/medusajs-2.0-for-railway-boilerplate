@@ -60,6 +60,7 @@ const emptyPurchase: ProductTestPurchaseCheck = {
 const emptyProposal: ProductTestProposal = {
   usp: "",
   combo_json: "",
+  combo_detail: null,
   sale_price: null,
   gift_name: "",
   promo_title: "",
@@ -318,7 +319,9 @@ export function ProductTestDrawer({
   const hasUnsavedProposal =
     proposalEditable &&
     (proposal.sale_price !== (record.proposal?.sale_price ?? null) ||
-      proposal.combo_json !== (record.proposal?.combo_json || ""));
+      proposal.combo_json !== (record.proposal?.combo_json || "") ||
+      JSON.stringify(proposal.combo_detail ?? null) !==
+        JSON.stringify(record.proposal?.combo_detail ?? null));
   function handleClose() {
     if (
       hasUnsavedProposal &&
@@ -634,11 +637,16 @@ export function ProductTestDrawer({
                 costHint={purchase.landed_price_per_unit}
                 savedSalePrice={proposal.sale_price}
                 savedCombo={record.proposal?.combo_json || null}
-                onResult={(salePrice, comboSummary) =>
+                savedDetail={record.proposal?.combo_detail || null}
+                appliedCombo={proposal.combo_json || null}
+                appliedDetail={proposal.combo_detail || null}
+                loadCatalog={() => client.giftCatalog().then((r) => r.items)}
+                onResult={(salePrice, comboSummary, detail) =>
                   setProposal({
                     ...proposal,
                     sale_price: salePrice,
                     combo_json: comboSummary,
+                    combo_detail: detail,
                   })
                 }
               />
@@ -1617,6 +1625,26 @@ const DRAWER_CSS = `
 .pt-combo-hero-num small{font-size:11px;color:#6b7280}
 .pt-combo-apply{display:flex;justify-content:flex-end;margin-top:10px}
 .pt-combo-unsaved{color:#b45309!important;font-weight:700}
+.pt-combo-sub{display:block;font-size:10.5px;font-weight:500;color:var(--fg-muted,#9ca3af)}
+.pt-combo-gifts{align-items:start}
+.pt-gift-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+.pt-gift{background:var(--bg-base,#fff);border:1px solid var(--border-base,#e5e7eb);border-radius:6px;padding:5px;display:grid;gap:4px}
+.pt-gift-top{display:flex;gap:4px;align-items:center}
+.pt-combo-row .pt-gift input.pt-gift-name{text-align:left;font-family:inherit;font-weight:600;min-width:0}
+.pt-gift-x{border:0;background:transparent;color:#9ca3af;font-size:16px;line-height:1;cursor:pointer;padding:0 2px}
+.pt-gift-x:hover{color:#dc2626}
+.pt-gift-bottom{display:grid;grid-template-columns:1fr 1.6fr;gap:4px}
+.pt-gift-bottom label{display:grid;gap:2px;font-size:10px;font-weight:600;color:var(--fg-muted,#6b7280)}
+.pt-gift-bottom input{padding:4px 5px!important;font-size:11.5px!important}
+.pt-gift-warn{font-size:10px;color:#b45309}
+.pt-gift-add{border:1px dashed var(--border-base,#cbd5e1);background:transparent;color:#2563eb;border-radius:6px;padding:5px;font-size:11.5px;font-weight:600;cursor:pointer}
+.pt-gift-add:hover{background:#eff6ff}
+.pt-combo-calc{text-align:right;padding:2px 4px}
+.pt-combo-calc b{display:block;font:700 12.5px ui-monospace,Menlo,Consolas,monospace;color:var(--fg-base,#111827)}
+.pt-combo-calc small{font-size:10.5px;color:var(--fg-muted,#6b7280)}
+.pt-combo-calc.neg b{color:#dc2626}
+.pt-combo-summary{font-size:12px;background:var(--bg-base,#fff);border:1px solid var(--border-base,#e5e7eb);border-radius:7px;padding:8px 10px;margin-top:10px;color:var(--fg-base,#111827)}
+.pt-combo-summary span{font-weight:700;color:var(--fg-muted,#6b7280)}
 .pt-combo-locked{background:var(--bg-subtle,#f8fafc);border:1px dashed var(--border-strong,#cbd5e1);border-radius:9px;padding:12px 14px;margin:14px 0;display:grid;gap:3px}
 .pt-combo-locked span{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:var(--fg-muted,#9ca3af)}
 .pt-combo-locked b{font-size:13px;color:var(--fg-base,#111827)}

@@ -4,6 +4,7 @@ import type {
   ProductTestDailyResult,
   ProductTestFacets,
   ProductTestFilters,
+  GiftCatalogItem,
   ProductTestListResponse,
   ProductTestProposal,
   ProductTestPurchaseCheck,
@@ -125,6 +126,12 @@ export function createProductTestingClient() {
       purchase_check: ProductTestPurchaseCheck;
       version: number;
     }>(`/admin/product-tests/${id}/purchase-check`, jsonInit("PUT", payload));
+  }
+
+  async function giftCatalog() {
+    return requestJson<{ items: GiftCatalogItem[] }>(
+      `/admin/product-tests/gift-catalog`,
+    );
   }
 
   async function updateProposal(
@@ -263,6 +270,7 @@ export function createProductTestingClient() {
     listPurchasers,
     updatePurchaseCheck,
     updateProposal,
+    giftCatalog,
     createDailyResult,
     updateDailyResult,
     deleteDailyResult,

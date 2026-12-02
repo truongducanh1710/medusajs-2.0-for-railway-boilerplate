@@ -77,9 +77,41 @@ export interface ProductTestPurchaseCheck {
   checked_at: string;
 }
 
+export interface ComboGift {
+  code: string | null;
+  name: string;
+  qty: number;
+  unit_cost: number;
+}
+
+export interface ComboTier {
+  /** Units of the product under test in this tier (Đơn đôi = 2...). */
+  qty: number;
+  sale: number;
+  mix: number;
+  gifts: ComboGift[];
+}
+
+export interface ComboDetail {
+  tiers: ComboTier[];
+  return_rate: number;
+  ship_fee: number;
+  cod_fee: number;
+  pack_fee: number;
+  target_lng: number;
+}
+
+export interface GiftCatalogItem {
+  code: string | null;
+  name: string;
+  unit_cost: number | null;
+}
+
 export interface ProductTestProposal {
   usp: string;
   combo_json: string;
+  /** Structured breakdown behind combo_json — see ComboDetail. */
+  combo_detail?: ComboDetail | null;
   sale_price: number | null;
   gift_name: string;
   promo_title: string;
