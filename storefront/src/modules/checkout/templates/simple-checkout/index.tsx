@@ -1202,8 +1202,8 @@ export default function SimpleCheckout({
                 <span className="flex-1 text-sm font-bold text-gray-900">Thanh toán khi nhận hàng
                   {isDigital && <span className="block text-[11px] font-normal text-gray-600">PDF + video gửi email sau khi nhận lịch</span>}
                   {codGifts.length > 0 && <span className="block text-[11px] font-semibold text-green-700">🎁 Tặng {codGifts.map((g) => g.name).join(" + ")}</span>}
+                  {!isDigital && !hasBundleShipping && <span className="block text-[11px] font-normal text-gray-600">✅ Kiểm tra hàng trước · 🔄 Đổi trả 7 ngày · 🛡️ Bảo hành</span>}
                 </span>
-                <span className="text-[11px] text-gray-500">Trả tiền cho shipper</span>
               </label>
               {sepayAllowed && <label className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border-2 cursor-pointer ${payment === "sepay" ? "border-blue-600 bg-blue-50" : "border-gray-200"}`}>
                 <input type="radio" name="payment" value="sepay" checked={payment === "sepay"} onChange={() => setPayment("sepay")} className="accent-blue-600" />
@@ -1245,13 +1245,13 @@ export default function SimpleCheckout({
             >
               {submitting ? "⏳ Đang xử lý..." : payment === "sepay" ? "💳 THANH TOÁN QR NGAY" : "🛒 ĐẶT HÀNG NGAY"}
             </button>
-            <p className="text-center text-[11px] text-gray-500">
+            {(isDigital || hasBundleShipping) && <p className="text-center text-[11px] text-gray-500">
               {isDigital
                 ? (needsAddress
                     ? (payment === "cod" ? "📦 Lịch giao 3–5 ngày, trả tiền khi nhận · 📧 PDF + video gửi email sau khi nhận" : "📧 Nhận PDF + video qua email ngay · 📦 Lịch in giao sau")
                     : "📧 Nhận PDF + video qua email ngay sau khi thanh toán")
-                : hasBundleShipping ? "Thanh toán khi nhận hàng · Hỗ trợ theo chính sách đổi trả" : "✅ Kiểm tra hàng trước · 🔄 Đổi trả 7 ngày · 🛡️ Bảo hành"}
-            </p>
+                : "Thanh toán khi nhận hàng · Hỗ trợ theo chính sách đổi trả"}
+            </p>}
           </div>
         </div>
       </>
