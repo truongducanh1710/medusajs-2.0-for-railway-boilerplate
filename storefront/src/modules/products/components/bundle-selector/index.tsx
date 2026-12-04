@@ -32,6 +32,8 @@ type BundleOption = {
   /** Customer picks 1 of these items; the pick is merged into gifts (first) */
   giftChoice?: GiftChoice
   image?: string
+  /** Always-visible offer line under the label (e.g. "🚚 Miễn phí ship · 🎁 Tặng chổi cọ xoong") */
+  perks?: string
 }
 
 type VariantBundleConfig = {
@@ -545,7 +547,11 @@ export default function BundleSelector({ product, region }: Props) {
 
                 <div className="flex-1 min-w-0">
                   <p className="font-black text-gray-900 text-sm">{opt.label}</p>
-                  {opt.gifts && opt.gifts.length > 0 && (
+                  {opt.perks ? (
+                    <p className={`text-[11.5px] font-bold leading-snug mt-0.5 ${opt.gifts?.length || opt.shippingFee === 0 ? "text-green-700" : "text-gray-600"}`}>
+                      {opt.perks}
+                    </p>
+                  ) : opt.gifts && opt.gifts.length > 0 && (
                     <p className="text-xs text-blue-600 font-semibold">
                       +{opt.gifts.length} QUÀ TẶNG MIỄN PHÍ
                     </p>
@@ -554,7 +560,7 @@ export default function BundleSelector({ product, region }: Props) {
 
                 <div className="text-right flex-shrink-0">
                   <p className="font-black text-gray-900">{formatVND(opt.price)}</p>
-                  {opt.shippingFee != null && (
+                  {opt.shippingFee != null && !(opt.perks && opt.shippingFee === 0) && (
                     <p className="text-[11px] font-semibold text-gray-600">
                       {opt.shippingFee > 0 ? `+ ${formatVND(opt.shippingFee)} ship` : "Miễn phí giao hàng"}
                     </p>
@@ -588,9 +594,11 @@ export default function BundleSelector({ product, region }: Props) {
                           {gift.name}
                         </p>
                       </div>
-                      <p className="text-xs text-gray-400 line-through flex-shrink-0">
-                        {formatVND(gift.value)}
-                      </p>
+                      {gift.value > 0 && (
+                        <p className="text-xs text-gray-400 line-through flex-shrink-0">
+                          {formatVND(gift.value)}
+                        </p>
+                      )}
                     </div>
                   ))}
                   {opt.giftChoice && (
