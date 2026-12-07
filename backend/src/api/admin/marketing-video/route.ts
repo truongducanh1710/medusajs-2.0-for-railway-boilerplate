@@ -90,7 +90,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     const pool = getPool()
     await ensureTables(pool)
     const { rows } = await pool.query(
-      `SELECT * FROM mkt_video ${where} ORDER BY post_date DESC NULLS LAST, created_at DESC`,
+      `SELECT * FROM mkt_video ${where} ORDER BY created_at DESC`,
       params
     )
     // Backfill ad_name khi trống hoặc chỉ là VD_CODE (bị ghi đè lỗi)
