@@ -36,7 +36,7 @@ export const PRODUCTS: Prod[] = [
     link: "https://www.giadungphanviet.shop/chaoultratitanmua1tang4", accounts: ["ADS342", "ADS329", "ADS344", "ADS327", "ADS349"], // user 21/11: thêm ADS327; thứ tự ưu tiên khi hoà
     match: (n) => n.startsWith("PHVVN026CV") || n.includes("CHẢO VÀNG") },
   { key: "KGV", label: "Kệ gia vị", posKind: "kgv_pos", sku: "PHVVN042KGV", product: "KỆ GIA VỊ", pixel: "648566867843285",
-    link: "https://www.giadungphanviet.site/giamgiasoc", accounts: ["ADS342", "ADS329", "ADS327"],
+    link: "https://www.giadungphanviet.site/giamgiasoc", accounts: ["ADS342", "ADS344", "ADS329", "ADS327"], // 8/12: ADS344 đã có pixel kệ, trống do chảo hết hàng
     match: (n) => n.startsWith("PHVVN042KGV") || n.includes("KỆ GIA VỊ") || n.includes("KỆ ĐỰNG GIA VỊ") },
   // User 9/11 "ok nhé": hộp nhựa vào Bộ tự động; pixel hộp nhựa chỉ có ở ADS344/349 (ưu tiên ADS344: CPM ADS349 cao hơn ~50%)
   { key: "TDH", label: "Hộp nhựa", posKind: "tdh_pos", sku: "PHVVN020TDH", product: "HỘP NHỰA NHIỀU NGĂN", pixel: "2563693040631730",

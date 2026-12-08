@@ -13,7 +13,7 @@ import { callFbApi, FB_API_BASE } from "../api/admin/pancake-sync/report/camp-co
 
 /** Tài khoản + pixel sản phẩm cần tệp "đăng ký 180 ngày" (theo output/ads-autopilot/care/products.json). */
 export const EXCLUSION_TARGETS: { account: string; label: string; pixels: string[] }[] = [
-  { account: "act_1397084955139677", label: "ADS344", pixels: ["943650651603498", "2563693040631730"] }, // 27/10: + pixel hộp nhựa
+  { account: "act_1397084955139677", label: "ADS344", pixels: ["943650651603498", "2563693040631730", "648566867843285"] }, // 27/10: + pixel hộp nhựa; 8/12: + pixel kệ (đã có trên TK)
   { account: "act_741222868885235", label: "ADS342", pixels: ["943650651603498", "648566867843285", "1487834185630970", "2563693040631730"] }, // 21/11: user share pixel hộp nhựa
   { account: "act_899712815703406", label: "ADS329", pixels: ["943650651603498", "648566867843285", "2563693040631730"] }, // 21/11: + pixel hộp nhựa (đã share sẵn)
   { account: "act_1133464788237858", label: "ADS327", pixels: ["1921074788473811", "648566867843285", "943650651603498", "2563693040631730"] }, // 21/11: + pixel hộp nhựa
@@ -214,7 +214,7 @@ const POS_AUDIENCES: PosAud[] = [
   // User 9/11/2026: "phần loại trừ bổ sung đơn pos kệ" — 3 tài khoản có pixel kệ gia vị; Bộ tự động gắn vào camp kệ
   { kind: "kgv_pos", name: "PHV_KGV_KỆ GIA VỊ_DANGKY_POS_AUTO (đơn POS mọi trạng thái, cập nhật 15 phút)",
     desc: "Tự động: SĐT khách có đơn kệ gia vị trên Pancake POS, mọi trạng thái. Không sửa tay.",
-    targets: EXCLUSION_TARGETS.filter((t) => ["ADS342", "ADS329", "ADS327"].includes(t.label)),
+    targets: EXCLUSION_TARGETS.filter((t) => ["ADS342", "ADS329", "ADS327", "ADS344"].includes(t.label)), // 8/12: + ADS344
     codes: ["PHVVN042_KGV"], namePat: "%KỆ%GIA VỊ%" },
   // User 9/11/2026 "ok làm cả 2 luôn": hộp nhựa (~5.000 khách POS năm nay, pixel hộp nhựa mới dùng từ cuối 10 nên không bắt được)
   { kind: "tdh_pos", name: "PHV_TDH_HỘP NHỰA_DANGKY_POS_AUTO (đơn POS mọi trạng thái, cập nhật 15 phút)",
