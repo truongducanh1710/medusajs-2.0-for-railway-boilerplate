@@ -617,8 +617,9 @@ const ProductTemplate: React.FC<Props> = ({ product, region, countryCode }) => {
       {/* Final CTA */}
       <FinalCTA product={product} region={region} digital={isDigitalProduct} preorder={isPreorder} />
 
-      {/* Related Products — hidden for digital products (off-audience) */}
-      {!isDigitalProduct && <div className="py-12 bg-gray-50">
+      {/* Related Products — off by default (10/12/2026, user): product pages are ad landings and
+          links to other products pull buyers away from the order. Opt in with metadata show_related=true. */}
+      {!isDigitalProduct && String(meta(product, "show_related")) === "true" && <div className="py-12 bg-gray-50">
         <div className="max-w-7xl mx-auto px-4">
           <h2 className="text-2xl font-extrabold text-gray-900 mb-8">🛍️ Sản phẩm liên quan</h2>
           <Suspense fallback={<SkeletonRelatedProducts />}>
