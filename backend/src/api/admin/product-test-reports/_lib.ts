@@ -63,7 +63,7 @@ export function mapReport(row: any) {
     updated_by: row.updated_by,
     created_at: row.created_at,
     updated_at: row.updated_at,
-    public_path: `/api/test-san-pham/${row.slug === INDEX_SLUG ? "" : row.slug}?key=${row.view_key}`,
+    public_path: `/api/test-san-pham${row.slug === INDEX_SLUG ? "" : "/" + row.slug}?key=${row.view_key}`,
   };
 }
 
