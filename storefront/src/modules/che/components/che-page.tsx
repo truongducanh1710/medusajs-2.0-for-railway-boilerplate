@@ -84,7 +84,7 @@ function Card({ item, onAsk }: { item: CheItem; onAsk: () => void }) {
   return (
     <div className="rounded-2xl bg-white border border-emerald-100 overflow-hidden flex flex-col">
       <div className="relative aspect-[4/5] bg-emerald-50">
-        <img src={item.images[img]} alt={item.name} className="w-full h-full object-cover" loading="lazy" />
+        <img src={item.images[img]} alt={item.name} className="w-full h-full object-cover object-[center_72%]" loading="lazy" />
         {item.badge && (
           <span className="absolute top-2 left-2 rounded-full bg-red-600 text-white text-xs font-black px-2.5 py-1">{item.badge}</span>
         )}
