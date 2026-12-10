@@ -326,6 +326,12 @@ export async function pushOrderToPancake(order: any, shippingAddress: any) {
   }
   if (giftLines.length > 0) noteparts.push('Quà tặng kèm:\n' + giftLines.join('\n'))
 
+  // Per-unit picks from the checkout popup (product.metadata.unit_choice, e.g. puzzle themes)
+  for (const item of order.items || []) {
+    const picks = item.metadata?.unit_choices
+    if (typeof picks === "string" && picks.trim()) noteparts.push(`🧩 ${picks.trim().slice(0, 300)}`)
+  }
+
   // Quantity-tier lines (e.g. 2 printed calendars -20%): spell out what the price covers
   for (const item of order.items || []) {
     if (item.metadata?.bundle_tier === true && Number(item.metadata?.bundle_qty) > 1 && item.metadata?.bundle_label) {

@@ -112,7 +112,7 @@ export default function CheckoutPopup({
   }, [])
 
   // Gifts are part of the key: picking another gift must rewrite the cart line metadata
-  const lineKey = `${cartLine.variantId}:${cartLine.quantity}:${(cartLine.metadata as any)?.gifts ?? ""}`
+  const lineKey = `${cartLine.variantId}:${cartLine.quantity}:${(cartLine.metadata as any)?.gifts ?? ""}:${(cartLine.metadata as any)?.unit_choices ?? ""}`
   useEffect(() => {
     syncCart(cartLine)
     // cartLine is rebuilt every render — only resync when the pick actually changes

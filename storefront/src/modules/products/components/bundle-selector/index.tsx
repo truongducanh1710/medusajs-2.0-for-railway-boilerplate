@@ -12,6 +12,7 @@ import { loadProductTikTokPixel, ttqTrack } from "@lib/tiktok"
 import QtyTiers from "./qty-tiers"
 import VersionGifts, { validGifts, type VersionGift } from "./version-gifts"
 import GiftChoicePicker, { validGiftChoice, type GiftChoice } from "./gift-choice"
+import UnitChoicePicker, { validUnitChoice, unitChoicesText } from "./unit-choice"
 
 type GiftItem = {
   image?: string
@@ -88,6 +89,9 @@ export default function BundleSelector({ product, region }: Props) {
   const [activeVariantIdx, setActiveVariantIdx] = useState(0)
   // bundle qty → index of the picked gift in that option's giftChoice
   const [giftPick, setGiftPick] = useState<Record<number, number>>({})
+  // index of the picked unit_choice item per unit (box 1, box 2, ...)
+  const [unitPicks, setUnitPicks] = useState<number[]>([])
+  const unitChoice = validUnitChoice(product.metadata?.unit_choice)
   const params = useParams()
   const countryCode = params.countryCode as string
   const router = useRouter()
@@ -232,6 +236,7 @@ export default function BundleSelector({ product, region }: Props) {
       bundle_options: JSON.stringify(options.map(o => ({ qty: o.qty, price: o.price, originalPrice: o.originalPrice, label: o.label, gifts: o.gifts, shippingFee: o.shippingFee }))),
       ...(selectedOpt.gifts?.length ? { gifts: JSON.stringify(selectedOpt.gifts) } : {}),
       ...(selectedOpt.giftChoice ? { gift_choice: selectedOpt.gifts?.[0]?.name } : {}),
+      ...(unitChoice ? { unit_choices: unitChoicesText(unitChoice, unitPicks, selected) } : {}),
     },
   }
 
@@ -396,12 +401,29 @@ export default function BundleSelector({ product, region }: Props) {
           selected={selected}
           onSelect={setSelected}
           cartLine={cartLine}
-          giftChoiceSlot={selectedOpt.giftChoice ? (
-            <GiftChoicePicker
-              choice={selectedOpt.giftChoice}
-              picked={giftPick[selectedOpt.qty] ?? 0}
-              onPick={(i) => setGiftPick((prev) => ({ ...prev, [selectedOpt.qty]: i }))}
-            />
+          giftChoiceSlot={selectedOpt.giftChoice || unitChoice ? (
+            <>
+              {unitChoice && (
+                <UnitChoicePicker
+                  choice={unitChoice}
+                  qty={selected}
+                  picks={unitPicks}
+                  onPick={(unit, i) => setUnitPicks((prev) => {
+                    const next = [...prev]
+                    for (let k = 0; k < unit; k++) if (!Number.isInteger(next[k])) next[k] = k % unitChoice.items.length
+                    next[unit] = i
+                    return next
+                  })}
+                />
+              )}
+              {selectedOpt.giftChoice && (
+                <GiftChoicePicker
+                  choice={selectedOpt.giftChoice}
+                  picked={giftPick[selectedOpt.qty] ?? 0}
+                  onPick={(i) => setGiftPick((prev) => ({ ...prev, [selectedOpt.qty]: i }))}
+                />
+              )}
+            </>
           ) : null}
           onClose={() => setPopupOpen(false)}
         />
