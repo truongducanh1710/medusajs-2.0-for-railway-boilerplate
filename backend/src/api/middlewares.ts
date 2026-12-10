@@ -305,6 +305,12 @@ export default defineMiddlewares({
     { matcher: "/admin/product-tests", method: ["POST"], middlewares: [requirePerm("page.product-test.marketing")] },
     { matcher: "/admin/product-tests/:id", method: ["PATCH"], middlewares: [requirePerm("page.product-test.marketing")] },
     { matcher: "/admin/product-tests/:id", method: ["DELETE"], middlewares: [requirePerm("page.product-test.approve")] },
+    // Shareable test reports (public view at storefront /api/test-san-pham). GET exposes the view keys.
+    { matcher: "/admin/product-test-reports", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
+    { matcher: "/admin/product-test-reports/:slug", method: ["GET"], middlewares: [requirePerm("page.product-test.view")] },
+    { matcher: "/admin/product-test-reports", method: ["POST"], middlewares: [requirePerm("page.product-test.marketing")] },
+    { matcher: "/admin/product-test-reports/:slug", method: ["PATCH"], middlewares: [requirePerm("page.product-test.marketing")] },
+    { matcher: "/admin/product-test-reports/:slug", method: ["DELETE"], middlewares: [requirePerm("page.product-test.approve")] },
     // MKT drafts sourcing info before submitting; Purchasing fills in pricing after. Handler enforces which stage allows whom.
     { matcher: "/admin/product-tests/:id/purchase-check", method: ["PUT"], middlewares: [requireAnyPerm("page.product-test.purchasing", "page.product-test.marketing")] },
     // MKT phụ trách and Purchasing may both edit the proposal. Handler enforces assignee-only for MKT.
