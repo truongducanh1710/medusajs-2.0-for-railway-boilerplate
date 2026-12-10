@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 // Shared formatters + the visual marker for cells the backend derives
 // (kpi.ts) rather than cells a person typed in. Used by both the list page
 // and the drawer so a formula always looks the same everywhere.
@@ -48,17 +50,29 @@ export function FormulaCell({
 // browser limitation, not a styling choice — so every numeric field in this
 // module renders as a text input that formats with dots as you type, while
 // onChange still hands back a plain numeric string like a number input would.
+// Decimals (giá nguồn ¥24,5, tỷ giá) use the Vietnamese comma: the raw value
+// "24.5" displays as "24,5" and typing "24,5" hands back "24.5". Before
+// 10/12/2026 the fraction was dropped, so ¥24.5 showed (and re-saved) as 245.
 export function formatThousands(raw: string): string {
   const negative = raw.trim().startsWith("-");
-  const digits = raw.replace(/[^0-9]/g, "");
-  if (!digits) return negative ? "-" : "";
-  const withDots = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
-  return negative ? `-${withDots}` : withDots;
+  const [intRaw, ...rest] = raw.split(".");
+  const digits = intRaw.replace(/[^0-9]/g, "");
+  const hasDecimal = rest.length > 0;
+  const decimals = rest.join("").replace(/[^0-9]/g, "");
+  if (!digits && !hasDecimal) return negative ? "-" : "";
+  const withDots = (digits || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  const out = hasDecimal ? `${withDots},${decimals}` : withDots;
+  return negative ? `-${out}` : out;
 }
 export function unformatThousands(display: string): string {
   const negative = display.trim().startsWith("-");
-  const digits = display.replace(/[^0-9]/g, "");
-  return digits ? (negative ? `-${digits}` : digits) : "";
+  const [intPart, ...rest] = display.split(",");
+  const digits = intPart.replace(/[^0-9]/g, "");
+  const hasDecimal = rest.length > 0;
+  const decimals = rest.join("").replace(/[^0-9]/g, "");
+  if (!digits && !hasDecimal) return "";
+  const out = hasDecimal ? `${digits || "0"}.${decimals}` : digits;
+  return negative ? `-${out}` : out;
 }
 
 export function NumberField({
@@ -72,14 +86,22 @@ export function NumberField({
   disabled?: boolean;
   className?: string;
 }) {
+  // Keep what is being typed ("24," mid-entry) — the parent stores a number,
+  // which would drop a trailing comma and make decimals impossible to type.
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <input
       type="text"
-      inputMode="numeric"
+      inputMode="decimal"
       className={className}
-      value={formatThousands(String(value ?? ""))}
+      value={draft ?? formatThousands(String(value ?? ""))}
       disabled={disabled}
-      onChange={(e) => onChange(unformatThousands(e.target.value))}
+      onChange={(e) => {
+        const raw = unformatThousands(e.target.value);
+        setDraft(formatThousands(raw));
+        onChange(raw);
+      }}
+      onBlur={() => setDraft(null)}
     />
   );
 }
