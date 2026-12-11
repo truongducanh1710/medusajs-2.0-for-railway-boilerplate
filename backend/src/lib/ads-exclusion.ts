@@ -17,7 +17,7 @@ export const EXCLUSION_TARGETS: { account: string; label: string; pixels: string
   { account: "act_741222868885235", label: "ADS342", pixels: ["943650651603498", "648566867843285", "1487834185630970", "2563693040631730"] }, // 21/11: user share pixel hộp nhựa
   { account: "act_899712815703406", label: "ADS329", pixels: ["943650651603498", "648566867843285", "2563693040631730"] }, // 21/11: + pixel hộp nhựa (đã share sẵn)
   { account: "act_1133464788237858", label: "ADS327", pixels: ["1921074788473811", "648566867843285", "943650651603498", "2563693040631730"] }, // 21/11: + pixel hộp nhựa
-  { account: "act_27214643188160995", label: "ADS348", pixels: ["648566867843285", "943650651603498", "1131360182837216"] }, // 23/10: thêm cho ANHTD; 26/11: + pixel ICEgel
+  { account: "act_27214643188160995", label: "ADS348", pixels: ["648566867843285", "943650651603498", "1131360182837216", "2563693040631730"] }, // 23/10: thêm cho ANHTD; 26/11: + pixel ICEgel; 11/12: + pixel hộp nhựa (user: kệ + hộp chạy 327/329/348)
   { account: "act_1108526648426194", label: "ADS349", pixels: ["943650651603498", "2563693040631730", "1131360182837216"] }, // 20/10: camp BROAD chảo vàng Anh TD; 27/10: + pixel hộp nhựa; 26/11: + pixel ICEgel
 ]
 const BLOCK_NAME = "PHV_CHAN_POS_AUTO (chặn POS + hoàn hàng 180d, cập nhật hằng ngày)"
@@ -214,12 +214,12 @@ const POS_AUDIENCES: PosAud[] = [
   // User 9/11/2026: "phần loại trừ bổ sung đơn pos kệ" — 3 tài khoản có pixel kệ gia vị; Bộ tự động gắn vào camp kệ
   { kind: "kgv_pos", name: "PHV_KGV_KỆ GIA VỊ_DANGKY_POS_AUTO (đơn POS mọi trạng thái, cập nhật 15 phút)",
     desc: "Tự động: SĐT khách có đơn kệ gia vị trên Pancake POS, mọi trạng thái. Không sửa tay.",
-    targets: EXCLUSION_TARGETS.filter((t) => ["ADS342", "ADS329", "ADS327", "ADS344"].includes(t.label)), // 8/12: + ADS344
+    targets: EXCLUSION_TARGETS.filter((t) => ["ADS342", "ADS329", "ADS327", "ADS344", "ADS348"].includes(t.label)), // 8/12: + ADS344; 11/12: + ADS348
     codes: ["PHVVN042_KGV"], namePat: "%KỆ%GIA VỊ%" },
   // User 9/11/2026 "ok làm cả 2 luôn": hộp nhựa (~5.000 khách POS năm nay, pixel hộp nhựa mới dùng từ cuối 10 nên không bắt được)
   { kind: "tdh_pos", name: "PHV_TDH_HỘP NHỰA_DANGKY_POS_AUTO (đơn POS mọi trạng thái, cập nhật 15 phút)",
     desc: "Tự động: SĐT khách có đơn hộp nhựa trên Pancake POS, mọi trạng thái. Không sửa tay.",
-    targets: EXCLUSION_TARGETS.filter((t) => ["ADS344", "ADS349", "ADS329", "ADS327", "ADS342"].includes(t.label)), // 21/11: hộp nhựa rải sang TK khác (luật 3 camp/bộ/TK)
+    targets: EXCLUSION_TARGETS.filter((t) => ["ADS344", "ADS349", "ADS329", "ADS327", "ADS342", "ADS348"].includes(t.label)), // 21/11: hộp nhựa rải sang TK khác (luật 3 camp/bộ/TK); 11/12: + ADS348
     codes: ["PHVVN020_TDH_MEDIUM", "PHVVN020_TDH_LARGE", "PHVVN020_TDH"], namePat: "%HỘP NHỰA%" },
 ]
 
