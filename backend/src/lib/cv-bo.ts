@@ -42,6 +42,12 @@ export const PRODUCTS: Prod[] = [
   { key: "TDH", label: "Hộp nhựa", posKind: "tdh_pos", sku: "PHVVN020TDH", product: "HỘP NHỰA NHIỀU NGĂN", pixel: "2563693040631730",
     link: "https://www.giadungphanviet.shop/thunghat", accounts: ["ADS344", "ADS329", "ADS342", "ADS327", "ADS349", "ADS348"], // 14/12 user: thêm ADS348; user 21/11: share pixel hộp nhựa sang TK khác — TK chỉ được chọn khi đã có tệp loại trừ của pixel
     match: (n) => n.startsWith("PHVVN020TDH") || n.includes("HỘP NHỰA") },
+  // User 14/12 "đưa chổi 3 giẻ vào máy" (backtest care/_bcx_bt1412.mjs, mọi MKT 1/9–13/12: 104tr chi 30%, hoà vốn ~37%):
+  // tắt trong ngày theo luật chung (phần chi bị cắt 64%, ròng +1,4tr; luật kệ chỉ hoà), tăng nấc nhỏ như kệ/hộp.
+  // Chỉ camp ANHTD/XUANLT — camp chổi của ANHNT không thuộc bộ (giữ Tự scale như cũ). Bật bằng setting products.BCX.enabled.
+  { key: "BCX", label: "Chổi 3 giẻ", sku: "PHVVN031BCX", product: "CHỔI 3 GIẺ", pixel: "648566867843285",
+    link: "https://www.giadungphanviet.shop/bolaunhathongminh", accounts: ["ADS327", "ADS329", "ADS348"],
+    match: (n) => (n.startsWith("PHVVN031BCX") || n.includes("CHỔI 3 GIẺ")) && /_(ANHTD|XUANLT)_/.test(n) },
 ]
 const PROD = new Map(PRODUCTS.map((p) => [p.key, p]))
 /** SP của camp theo tên (mã SKU hoặc tên kiểu cũ đầu năm "23/1_XUANLT_CHẢO VÀNG HẤP_..."). */
@@ -640,7 +646,8 @@ export async function runCheck(st: CvBoSetting, D?: BoData) {
     let nb = 0
     // User 13/11 "kệ và hộp tăng ít hơn": nấc nhỏ 300k→600k (≥3 đơn ≤20%) → 1tr (≥5 đơn ≤20%), trần 1tr.
     // Backtest: hộp mốc cũ ≥2 đơn ≤15% phần sau 44%, mốc ≥3 đơn ≤20% còn 32%; kệ 35%.
-    if (c.prod === "KGV" || c.prod === "TDH") {
+    // 14/12: chổi 3 giẻ cùng nấc nhỏ (backtest: sau khi đạt ≥3 đơn ≤20% phần chi còn lại trong ngày ra 30%)
+    if (c.prod === "KGV" || c.prod === "TDH" || c.prod === "BCX") {
       if (b <= 400_000 && r.o >= 3 && r.p <= 20) nb = 600_000
       else if (b >= 550_000 && b < 900_000 && r.o >= 5 && r.p <= 20) nb = 1_000_000
     }
