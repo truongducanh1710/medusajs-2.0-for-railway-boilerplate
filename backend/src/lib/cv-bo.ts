@@ -70,7 +70,8 @@ export const RETEST_SKIP_ACC = "ADS342"
 // User 1/12 "sửa luật chặn trùng kệ" (care/_kh0112*.mjs): kệ sống nhờ 1 bài (VID24.6) mà Kiên (ADS348) + ANHNT (ADS329) cũng chạy
 // → luật chặn trùng làm bộ thắng duy nhất của kệ đứng 0 camp từ 20/11. SP trong danh sách này chỉ chặn TÀI KHOẢN mà MKT khác
 // đang chạy bài đó (3 ngày có chi), vẫn bật lại / lên mới ở tài khoản khác. SP khác giữ chặn cả bộ.
-export const BUSY_BY_ACC = new Set(["KGV"])
+// 14/12: chổi 3 giẻ cũng vậy — bài ảnh ANHNT chạy ở ADS329, ANHTD chạy ADS327 (user chọn "lên mới 1/ngày")
+export const BUSY_BY_ACC = new Set(["KGV", "BCX"])
 export const TARGET: Record<string, number> = { TEST: 1, WIN: 2, SCALE: 2, GIU1: 1, NGHI: 0, QUEUE: 0, TRUOT: 0, HOAN: 0 }
 // User 22/11 "siết lại bộ scale" (DANHGIA_9010_2211.md): 27/39 camp mới CV là để lấp SCALE lên 6, camp mới ≤7 ngày của bộ SCALE
 // 19,5tr ở 44% (camp cũ cùng bộ 23%), camp thứ 4–6 ra 40%; SCALE lật 12 lên / 8 về trong 12 ngày.
