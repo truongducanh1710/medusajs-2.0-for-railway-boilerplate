@@ -26,7 +26,7 @@ const MKTS = ["XUANLT", "ANHTD"]
 const MKT_NEW = "ANHTD" // từ 21/10 camp mới đặt MKT ANHTD
 const ACCOUNTS: Record<string, string> = {
   ADS344: "act_1397084955139677", ADS342: "act_741222868885235", ADS329: "act_899712815703406", ADS349: "act_1108526648426194",
-  ADS327: "act_1133464788237858",
+  ADS327: "act_1133464788237858", ADS348: "act_27214643188160995",
 }
 // Sản phẩm quản lý theo bộ. accounts = thứ tự ưu tiên tài khoản (chỉ tài khoản có pixel của SP).
 // User 9/11: chảo vàng trước (344→342→329→349); 9/11 thêm kệ gia vị (pixel KGV chỉ có ở ADS342/329/327) và hộp nhựa (ADS344/349).
@@ -36,11 +36,11 @@ export const PRODUCTS: Prod[] = [
     link: "https://www.giadungphanviet.shop/chaoultratitanmua1tang4", accounts: ["ADS342", "ADS329", "ADS344", "ADS327", "ADS349"], // user 21/11: thêm ADS327; thứ tự ưu tiên khi hoà
     match: (n) => n.startsWith("PHVVN026CV") || n.includes("CHẢO VÀNG") },
   { key: "KGV", label: "Kệ gia vị", posKind: "kgv_pos", sku: "PHVVN042KGV", product: "KỆ GIA VỊ", pixel: "648566867843285",
-    link: "https://www.giadungphanviet.site/giamgiasoc", accounts: ["ADS342", "ADS344", "ADS329", "ADS327"], // 8/12: ADS344 đã có pixel kệ, trống do chảo hết hàng
+    link: "https://www.giadungphanviet.site/giamgiasoc", accounts: ["ADS342", "ADS344", "ADS329", "ADS327", "ADS348"], // 8/12: ADS344 đã có pixel kệ, trống do chảo hết hàng; 14/12 user: thêm ADS348 (chỉ được chọn khi đủ tệp loại trừ)
     match: (n) => n.startsWith("PHVVN042KGV") || n.includes("KỆ GIA VỊ") || n.includes("KỆ ĐỰNG GIA VỊ") },
   // User 9/11 "ok nhé": hộp nhựa vào Bộ tự động; pixel hộp nhựa chỉ có ở ADS344/349 (ưu tiên ADS344: CPM ADS349 cao hơn ~50%)
   { key: "TDH", label: "Hộp nhựa", posKind: "tdh_pos", sku: "PHVVN020TDH", product: "HỘP NHỰA NHIỀU NGĂN", pixel: "2563693040631730",
-    link: "https://www.giadungphanviet.shop/thunghat", accounts: ["ADS344", "ADS329", "ADS342", "ADS327", "ADS349"], // user 21/11: share pixel hộp nhựa sang TK khác — TK chỉ được chọn khi đã có tệp loại trừ của pixel
+    link: "https://www.giadungphanviet.shop/thunghat", accounts: ["ADS344", "ADS329", "ADS342", "ADS327", "ADS349", "ADS348"], // 14/12 user: thêm ADS348; user 21/11: share pixel hộp nhựa sang TK khác — TK chỉ được chọn khi đã có tệp loại trừ của pixel
     match: (n) => n.startsWith("PHVVN020TDH") || n.includes("HỘP NHỰA") },
 ]
 const PROD = new Map(PRODUCTS.map((p) => [p.key, p]))
