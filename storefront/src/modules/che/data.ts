@@ -126,7 +126,7 @@ export const GUARANTEES: [string, string, string][] = [
   ["🎁", "Hộp móp, đổi hộp mới", "Quà biếu phải đẹp: hộp móp khi giao được đổi."],
 ]
 
-export const NEEDS = ["Biếu 1 nhà", "Biếu 2–3 nhà", "Biếu 4–6 nhà", "Từ 10 hộp", "Nếm thử 39K", "Nhận quà bộ ấm", "Mua uống"]
+export const NEEDS = ["Biếu 1 nhà", "Biếu 2–3 nhà", "Biếu 4–6 nhà", "Từ 10 hộp", "Nếm thử 39K", "Mua uống"]
 
 export const FAQ: [string, string][] = [
   ["Trà là loại gì?", "Hộp 349K là Trà Tôm Nõn Thái Nguyên của xưởng Minh Phương, chè hái về sao ngay trong ngày tại xưởng. Pha ra nước xanh vàng, thơm cốm, chát nhẹ đầu lưỡi rồi ngọt hậu."],

@@ -450,7 +450,7 @@ function GiftPromo({ onAsk }: { onAsk: () => void }) {
 function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => void }) {
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
-  const [need, setNeed] = useState(item?.id === "nem-thu" ? "Nếm thử 39K" : item?.id === "qua-bo-am" ? "Nhận quà bộ ấm" : "")
+  const [need, setNeed] = useState(item?.id === "nem-thu" ? "Nếm thử 39K" : "")
   const [note, setNote] = useState("")
   const [state, setState] = useState<"idle" | "sending" | "done" | "error">("idle")
   const [err, setErr] = useState("")
