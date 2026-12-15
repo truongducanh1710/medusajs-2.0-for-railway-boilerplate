@@ -46,7 +46,7 @@ export const MAIN_BOX: CheItem = {
 export const GIFT_END = "2026-12-31T23:59:59+07:00"
 export const GIFT: CheItem = {
   id: "qua-bo-am",
-  name: "Quà tặng: bộ ấm chén sứ trắng",
+  name: "Chương trình mua chè tặng ấm",
   spec: "Để lại số, nhân viên báo cách nhận quà",
   price: 0,
   images: ["/che/qua-bo-am.jpg"],

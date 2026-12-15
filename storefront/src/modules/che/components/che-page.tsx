@@ -422,7 +422,7 @@ function GiftPromo({ onAsk }: { onAsk: () => void }) {
   return (
     <section className="max-w-5xl mx-auto px-5 pt-12">
       <div className="rounded-3xl overflow-hidden grid sm:grid-cols-2 shadow-xl border-2" style={{ borderColor: C.gold, background: "#fff" }}>
-        <img src="/che/qua-bo-am.jpg" alt="Bộ ấm chén sứ trắng quà tặng" className="w-full h-full object-cover aspect-[570/366] sm:aspect-auto" />
+        <Pic srcs={["/che/lp/qua-bo-am.jpg", "/che/qua-bo-am.jpg"]} alt="Bộ ấm chén sứ trắng quà tặng" className="w-full h-full object-cover aspect-[4/3] sm:aspect-auto" />
         <div className="p-6 sm:p-8 text-center sm:text-left" style={{ background: C.ink }}>
           <p className="inline-block rounded-full px-3 py-1 text-[12px] font-black tracking-wider uppercase" style={{ background: "#9b2c1f", color: "#fff" }}>🎁 Chương trình quà tặng</p>
           <h2 className={`${serif.className} mt-3 text-[26px] sm:text-3xl leading-tight`} style={{ color: C.cream }}>
@@ -513,7 +513,7 @@ function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => v
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className={`${serif.className} text-xl`} style={{ color: C.ink }}>Nhận tư vấn chọn quà</p>
-                {item && (
+                {item && item.id !== "qua-bo-am" && (
                   <p className="text-sm font-semibold mt-0.5" style={{ color: C.moss }}>
                     {item.name}
                     {item.price ? ` · ${formatVnd(item.price)}` : ""}
@@ -522,6 +522,11 @@ function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => v
               </div>
               <button type="button" onClick={onClose} aria-label="Đóng" className="text-gray-500 text-2xl leading-none">×</button>
             </div>
+            {Date.now() < new Date(GIFT_END).getTime() && (
+              <p className="mt-3 rounded-xl px-3 py-2 text-sm font-bold" style={{ background: "#fbeed0", color: "#7a4a0c" }}>
+                🎁 Đang có chương trình mua chè tặng ấm
+              </p>
+            )}
 
             <label className="block mt-4 text-sm font-semibold text-gray-700">Số điện thoại *</label>
             <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="VD: 0912 345 678" className={input} />
