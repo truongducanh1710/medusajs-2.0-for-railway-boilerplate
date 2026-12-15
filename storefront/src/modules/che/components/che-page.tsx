@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Noto_Serif } from "next/font/google"
-import { BOXES, BULK, DAILY, FAQ, GIFT, GIFT_END, GUARANTEES, IMG, MAIN_BOX, NEEDS, TRIAL, formatVnd, type CheItem } from "../data"
+import { BOXES, BULK, DAILY, FAQ, GIFT, GIFT_END, GUARANTEES, IMG, MAIN_BOX, MILESTONES, NEEDS, ORDER_CUTOFF, SHIP_DAYS, TRIAL, formatVnd, type CheItem } from "../data"
 import { getUtmFromCookie } from "@lib/utm"
 
 const serif = Noto_Serif({ subsets: ["vietnamese", "latin"], weight: ["600", "700"], display: "swap" })
@@ -66,6 +66,93 @@ function GoldButton({ onClick, children, full = false }: { onClick: () => void; 
   )
 }
 
+/** Current time, ticking; null on the server and first client render so SSR and hydration agree. */
+function useNow(everyMs = 1000) {
+  const [now, setNow] = useState<number | null>(null)
+  useEffect(() => {
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), everyMs)
+    return () => clearInterval(t)
+  }, [everyMs])
+  return now
+}
+
+const VN = "Asia/Ho_Chi_Minh"
+/** "d/m" in VN time, e.g. 5/2 (shift to UTC+7 then read UTC fields, independent of the viewer's zone). */
+const dm = (ms: number) => {
+  const d = new Date(ms + 7 * 3_600_000)
+  return `${d.getUTCDate()}/${d.getUTCMonth() + 1}`
+}
+const DAY = 86_400_000
+
+function splitLeft(ms: number) {
+  const s = Math.floor(ms / 1000)
+  return { d: Math.floor(s / 86400), h: Math.floor((s % 86400) / 3600), m: Math.floor((s % 3600) / 60), s: s % 60 }
+}
+const pad = (n: number) => String(n).padStart(2, "0")
+
+/** Sticky bar: countdown to the last Tết order day. Hidden once the cutoff has passed. */
+function CutoffBar() {
+  const now = useNow()
+  const end = new Date(ORDER_CUTOFF).getTime()
+  if (now !== null && now >= end) return null
+  const l = now === null ? null : splitLeft(end - now)
+  return (
+    <div className="sticky top-0 z-20 text-center px-3 py-2 text-[13px] sm:text-sm font-bold" style={{ background: "#9b2c1f", color: "#fff" }}>
+      ⏳ Chốt đơn Tết {dm(end)} · còn{" "}
+      <span className="tabular-nums" style={{ color: C.goldLight }}>
+        {l ? `${l.d} ngày ${pad(l.h)}:${pad(l.m)}:${pad(l.s)}` : "--"}
+      </span>
+    </div>
+  )
+}
+
+/** "Order today, expected delivery" line, computed from the visitor's day (VN time). */
+function DeliveryEstimate({ light = true }: { light?: boolean }) {
+  const now = useNow(60_000)
+  if (now === null || now >= new Date(ORDER_CUTOFF).getTime()) return null
+  const r = (a: number, b: number) => `${dm(now + a * DAY)}–${dm(now + b * DAY)}`
+  return (
+    <p className="text-[13px] sm:text-sm" style={{ color: light ? "#d9e4dc" : "#374151" }}>
+      🚚 Đặt hôm nay ({dm(now)}), dự kiến nhận: <b style={{ color: light ? C.goldLight : C.moss }}>Hà Nội {r(SHIP_DAYS.hn[0], SHIP_DAYS.hn[1])}</b> · tỉnh khác {r(SHIP_DAYS.tinh[0], SHIP_DAYS.tinh[1])}
+    </p>
+  )
+}
+
+/** Timeline of real promo deadlines with live "còn X ngày" for each. */
+function Milestones() {
+  const now = useNow(60_000)
+  return (
+    <section className="max-w-5xl mx-auto px-5 pt-10">
+      <Kicker>Các mốc cần nhớ</Kicker>
+      <div className="mt-5 grid sm:grid-cols-3 gap-3">
+        {MILESTONES.map((m, i) => {
+          const end = new Date(m.end).getTime()
+          const over = now !== null && now >= end
+          const days = now === null ? null : Math.floor((end - now) / DAY)
+          return (
+            <div key={m.title} className="relative rounded-2xl p-4 border bg-white" style={{ borderColor: over ? "#e5e7eb" : C.gold, opacity: over ? 0.55 : 1 }}>
+              <div className="flex items-center gap-3">
+                <span className={`${serif.className} shrink-0 h-10 w-10 rounded-full flex items-center justify-center text-lg`} style={{ background: over ? "#e5e7eb" : C.moss, color: over ? "#6b7280" : C.goldLight }}>{i + 1}</span>
+                <div className="min-w-0">
+                  <p className="font-black text-[15px]" style={{ color: C.ink }}>{m.title}</p>
+                  <p className="text-[12px] text-gray-600">{m.note}</p>
+                </div>
+              </div>
+              <div className="mt-3 flex items-baseline justify-between">
+                <span className="text-[13px] text-gray-600">Đến hết {new Date(end).toLocaleDateString("vi-VN", { timeZone: VN })}</span>
+                <span className="text-[13px] font-black" style={{ color: over ? "#6b7280" : "#9b2c1f" }}>
+                  {over ? "Đã kết thúc" : days === null ? "" : days < 1 ? "Hôm nay là ngày cuối" : `Còn ${days} ngày`}
+                </span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 export default function ChePage() {
   const [picked, setPicked] = useState<CheItem | null>(null)
   const [open, setOpen] = useState(false)
@@ -76,6 +163,8 @@ export default function ChePage() {
 
   return (
     <div style={{ background: C.cream, color: C.ink }} className="pb-24 sm:pb-0">
+      <CutoffBar />
+
       {/* HERO */}
       <section className="relative overflow-hidden" style={{ background: C.ink }}>
         <Pic srcs={IMG.heroWide} alt="Hộp quà Tết Trà Minh Phương" eager className="hidden sm:block absolute inset-0 w-full h-full object-cover opacity-90" />
@@ -100,9 +189,10 @@ export default function ChePage() {
             </div>
             <GoldButton onClick={() => ask(MAIN_BOX)}>Nhận tư vấn & ảnh thật</GoldButton>
           </div>
-          <p className="mt-4 text-center sm:text-left text-[13px]" style={{ color: "#b8c9bd" }}>
-            Nhận đơn đến 5/2/2027 · Giao tận nơi, kiểm hàng rồi mới trả tiền
-          </p>
+          <div className="mt-4 text-center sm:text-left">
+            <DeliveryEstimate />
+            <p className="mt-1 text-[13px]" style={{ color: "#b8c9bd" }}>Giao tận nơi, kiểm hàng rồi mới trả tiền</p>
+          </div>
         </div>
       </section>
 
@@ -119,6 +209,7 @@ export default function ChePage() {
       </section>
 
       <GiftPromo onAsk={() => ask(GIFT)} />
+      <Milestones />
 
       {/* PAIN → ANSWER */}
       <section className="max-w-3xl mx-auto px-5 py-14">
@@ -527,6 +618,7 @@ function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => v
                 🎁 Đang có chương trình mua chè tặng ấm
               </p>
             )}
+            <div className="mt-2"><DeliveryEstimate light={false} /></div>
 
             <label className="block mt-4 text-sm font-semibold text-gray-700">Số điện thoại *</label>
             <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="VD: 0912 345 678" className={input} />

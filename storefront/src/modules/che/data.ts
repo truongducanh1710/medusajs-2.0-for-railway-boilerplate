@@ -44,6 +44,19 @@ export const MAIN_BOX: CheItem = {
 /** Gift promo: details (conditions, quantity) are deliberately left to the sales call.
  *  Countdown ends at GIFT_END (VN time); after that the block hides itself. */
 export const GIFT_END = "2026-12-31T23:59:59+07:00"
+/** Last day the shop takes Tết orders (VN time). */
+export const ORDER_CUTOFF = "2027-02-05T23:59:59+07:00"
+/** Trial pack 39K is credited back on a box order until this date. */
+export const TRIAL_CREDIT_END = "2027-01-25T23:59:59+07:00"
+/** Delivery estimate in days from order, [min, max]. Rough figures: confirm with the shop. */
+export const SHIP_DAYS = { hn: [1, 2], tinh: [2, 4] } as const
+
+/** Real deadlines shown as a timeline; each hides its countdown once passed. */
+export const MILESTONES: { end: string; title: string; note: string }[] = [
+  { end: GIFT_END, title: "Mua chè tặng ấm", note: "Quà bộ ấm chén sứ trắng" },
+  { end: TRIAL_CREDIT_END, title: "Trừ lại 39K gói nếm thử", note: "Khi đặt hộp quà sau khi nếm" },
+  { end: ORDER_CUTOFF, title: "Hạn chốt đơn Tết", note: "Sau ngày này shop ngừng nhận đơn" },
+]
 export const GIFT: CheItem = {
   id: "qua-bo-am",
   name: "Chương trình mua chè tặng ấm",
