@@ -2,6 +2,13 @@ import { MedusaRequest, MedusaResponse } from "@medusajs/framework"
 import { randomUUID } from "crypto"
 import { PANCAKE_API_BASE, PANCAKE_API_KEY, PANCAKE_SHOP_ID, PANCAKE_WAREHOUSE_ID } from "../../../lib/constants"
 import { MKT_PANCAKE_UUID, extractMktCode } from "../../../lib/pancake"
+import { sendCAPIEvent } from "../../../lib/fb-capi"
+
+// Per-page pixel for server-side Lead (dedup with the browser event via event_id).
+// The token lives only in Railway env, never in the repo.
+const PAGE_PIXELS: Record<string, { pixel: string; token: string }> = {
+  "che-thai-nguyen": { pixel: process.env.CHE_FB_PIXEL_ID || "2280195902545453", token: process.env.CHE_FB_CAPI_TOKEN || "" },
+}
 
 /**
  * POST /store/tu-van — "Nhận tư vấn" form on consult-only landing pages (first: /che-thai-nguyen).
@@ -45,6 +52,27 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   }
 
   if (isDuplicate(`${phone}|${productId}`)) return res.json({ ok: true, deduped: true })
+
+  const px = PAGE_PIXELS[clip(b.page, 60)]
+  if (px?.token) {
+    const fwd = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim()
+    // Fire-and-forget: a Meta outage must not block the lead.
+    sendCAPIEvent({
+      pixel_id: px.pixel,
+      access_token: px.token,
+      event_name: "Lead",
+      event_time: Math.floor(Date.now() / 1000),
+      event_id: clip(b.event_id, 64) || randomUUID(),
+      event_source_url: clip(b.page_url, 300) || undefined,
+      phone: phone.replace(/^0/, "84"),
+      first_name: name || undefined,
+      fbp: clip(b.fbp, 200) || undefined,
+      fbc: clip(b.fbc, 300) || undefined,
+      client_ip_address: fwd || (req as any).ip,
+      client_user_agent: clip(req.headers["user-agent"], 400) || undefined,
+      value: price,
+    }).catch(() => {})
+  }
 
   // Backup copy first: cheap, and the only record if Pancake is down.
   try {

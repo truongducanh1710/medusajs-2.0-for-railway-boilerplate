@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Noto_Serif } from "next/font/google"
 import { BOXES, BULK, DAILY, FAQ, GIFT, GIFT_END, GUARANTEES, IMG, MAIN_BOX, MILESTONES, NEEDS, ORDER_CUTOFF, SHIP_DAYS, TRIAL, formatVnd, type CheItem } from "../data"
 import { getUtmFromCookie } from "@lib/utm"
+import { generateEventId } from "@lib/pixel"
 
 const serif = Noto_Serif({ subsets: ["vietnamese", "latin"], weight: ["600", "700"], display: "swap" })
 
@@ -11,6 +12,22 @@ const BACKEND = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL || "https://api.phanv
 const PUB_KEY = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY || ""
 const PHONE_RE = /^(0|\+84)[0-9]{8,9}$/
 const MESSENGER = "https://m.me/1465853889953173"
+/** Dataset of the Trà Minh Phương page (owned by Phanviet Invest, shared to ADS329): web Lead ads optimise on it. */
+const TMP_PIXEL = "2280195902545453"
+const cookie = (k: string) => (typeof document === "undefined" ? "" : document.cookie.split("; ").find((c) => c.startsWith(k + "="))?.split("=")[1] ?? "")
+
+/** Adds the tea pixel next to the store pixel that the layout loads, and sends it a PageView. */
+function useTeaPixel() {
+  useEffect(() => {
+    const go = () => {
+      window.fbq?.("init", TMP_PIXEL)
+      window.fbq?.("trackSingle", TMP_PIXEL, "PageView")
+    }
+    if ((window as any).__fbqReady) go()
+    else window.addEventListener("fbq:ready", go, { once: true })
+    return () => window.removeEventListener("fbq:ready", go)
+  }, [])
+}
 
 // Palette: deep moss green, antique gold, warm cream.
 const C = { ink: "#0f2a1f", moss: "#163b2c", gold: "#c9a24a", goldLight: "#e8cf8a", cream: "#f7f1e3" }
@@ -154,6 +171,7 @@ function Milestones() {
 }
 
 export default function ChePage() {
+  useTeaPixel()
   const [picked, setPicked] = useState<CheItem | null>(null)
   const [open, setOpen] = useState(false)
   const ask = (item: CheItem | null) => {
@@ -563,6 +581,7 @@ function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => v
     setState("sending")
     try {
       const utm = getUtmFromCookie() as Record<string, any>
+      const eventId = generateEventId()
       const r = await fetch(`${BACKEND}/store/tu-van`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-publishable-api-key": PUB_KEY },
@@ -575,13 +594,17 @@ function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => v
           need,
           note,
           page: "che-thai-nguyen",
+          event_id: eventId,
+          fbp: cookie("_fbp"),
+          fbc: cookie("_fbc"),
+          page_url: window.location.href,
           ...utm,
         }),
       })
       const j = await r.json().catch(() => ({}))
       if (!r.ok || j?.ok === false) throw new Error(j?.error || "send failed")
       setState("done")
-      ;(window as any).fbq?.("track", "Lead", { content_name: item?.name ?? "Trà Minh Phương" })
+      ;(window as any).fbq?.("track", "Lead", { content_name: item?.name ?? "Trà Minh Phương", value: item?.price ?? 0, currency: "VND" }, { eventID: eventId })
     } catch {
       setState("error")
     }
