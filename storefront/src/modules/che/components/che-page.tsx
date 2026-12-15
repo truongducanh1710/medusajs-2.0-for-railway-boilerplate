@@ -1,119 +1,380 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { CHE_GROUPS, NEEDS, formatVnd, type CheItem } from "../data"
+import { useEffect, useRef, useState } from "react"
+import { Noto_Serif } from "next/font/google"
+import { BOXES, BULK, DAILY, FAQ, GUARANTEES, IMG, MAIN_BOX, NEEDS, TRIAL, formatVnd, type CheItem } from "../data"
 import { getUtmFromCookie } from "@lib/utm"
+
+const serif = Noto_Serif({ subsets: ["vietnamese", "latin"], weight: ["600", "700"], display: "swap" })
 
 const BACKEND = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL || "https://api.phanviet.vn"
 const PUB_KEY = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY || ""
 const PHONE_RE = /^(0|\+84)[0-9]{8,9}$/
+const MESSENGER = "https://m.me/1465853889953173"
+
+// Palette: deep moss green, antique gold, warm cream.
+const C = { ink: "#0f2a1f", moss: "#163b2c", gold: "#c9a24a", goldLight: "#e8cf8a", cream: "#f7f1e3" }
+
+/** <img> that walks its candidate list: Codex's luxury set first, the real photos as fallback. */
+function Pic({ srcs, alt, className = "", eager = false }: { srcs: string[]; alt: string; className?: string; eager?: boolean }) {
+  const [i, setI] = useState(0)
+  const ref = useRef<HTMLImageElement>(null)
+  // A server-rendered <img> can fail before hydration attaches onError: check it once mounted.
+  useEffect(() => {
+    const el = ref.current
+    if (el && el.complete && el.naturalWidth === 0 && i < srcs.length - 1) setI(i + 1)
+  }, [i, srcs.length])
+  return (
+    <img
+      ref={ref}
+      src={srcs[Math.min(i, srcs.length - 1)]}
+      alt={alt}
+      loading={eager ? "eager" : "lazy"}
+      onError={() => i < srcs.length - 1 && setI(i + 1)}
+      className={className}
+    />
+  )
+}
+
+function Kicker({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="flex items-center justify-center gap-3 text-[12px] font-bold tracking-[0.25em] uppercase" style={{ color: C.gold }}>
+      <span className="h-px w-8" style={{ background: C.gold }} />
+      {children}
+      <span className="h-px w-8" style={{ background: C.gold }} />
+    </p>
+  )
+}
+
+function H2({ children, light = false }: { children: React.ReactNode; light?: boolean }) {
+  return (
+    <h2 className={`${serif.className} mt-2 text-center text-[26px] sm:text-4xl leading-tight`} style={{ color: light ? C.cream : C.ink }}>
+      {children}
+    </h2>
+  )
+}
+
+function GoldButton({ onClick, children, full = false }: { onClick: () => void; children: React.ReactNode; full?: boolean }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`${full ? "w-full" : ""} rounded-full px-7 py-3.5 font-black text-[15px] shadow-lg transition hover:brightness-105 active:scale-[0.98]`}
+      style={{ background: `linear-gradient(180deg, ${C.goldLight}, ${C.gold})`, color: C.ink }}
+    >
+      {children}
+    </button>
+  )
+}
 
 export default function ChePage() {
-  const [active, setActive] = useState(CHE_GROUPS[0].key)
   const [picked, setPicked] = useState<CheItem | null>(null)
   const [open, setOpen] = useState(false)
-
   const ask = (item: CheItem | null) => {
     setPicked(item)
     setOpen(true)
   }
 
   return (
-    <>
-      <nav className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-emerald-100">
-        <div className="max-w-5xl mx-auto px-4 flex gap-2 overflow-x-auto py-2">
-          {CHE_GROUPS.map((g) => (
-            <a
-              key={g.key}
-              href={`#${g.key}`}
-              onClick={() => setActive(g.key)}
-              className={`shrink-0 rounded-full px-4 py-1.5 text-sm font-bold border ${
-                active === g.key ? "bg-emerald-700 border-emerald-700 text-white" : "bg-white border-emerald-200 text-emerald-800"
-              }`}
-            >
-              {g.label}
-            </a>
+    <div style={{ background: C.cream, color: C.ink }} className="pb-24 sm:pb-0">
+      {/* HERO */}
+      <section className="relative overflow-hidden" style={{ background: C.ink }}>
+        <Pic srcs={IMG.heroWide} alt="Hộp quà Tết Trà Minh Phương" eager className="hidden sm:block absolute inset-0 w-full h-full object-cover opacity-90" />
+        <div className="hidden sm:block absolute inset-0" style={{ background: `linear-gradient(90deg, ${C.ink} 30%, ${C.ink}cc 50%, transparent 80%)` }} />
+        <div className="relative max-w-6xl mx-auto px-5 pt-8 pb-10 sm:py-24">
+          <div className="sm:max-w-[520px] text-center sm:text-left">
+            <p className="text-[12px] font-bold tracking-[0.3em] uppercase" style={{ color: C.gold }}>Trà Minh Phương · Đặc sản Thái Nguyên</p>
+            <h1 className={`${serif.className} mt-3 text-[34px] sm:text-[54px] leading-[1.1]`} style={{ color: C.cream }}>
+              Quà Tết trà Thái
+              <br />
+              <span style={{ color: C.goldLight }}>biếu là thấy trọn lòng</span>
+            </h1>
+            <p className="mt-4 text-[15px] sm:text-lg leading-relaxed" style={{ color: "#d9e4dc" }}>
+              Trà sao ngay trong ngày tại xưởng Minh Phương. Hộp vàng lót lụa, 3 hộp nhỏ bên trong, xách đi biếu không cần gói thêm.
+            </p>
+          </div>
+          <Pic srcs={IMG.hero} alt="Hộp quà Tết Trà Minh Phương mở nắp" eager className="sm:hidden mt-6 w-full aspect-[4/5] object-cover rounded-2xl shadow-2xl" />
+          <div className="mt-6 sm:max-w-[520px] flex flex-col sm:flex-row items-center gap-3">
+            <div className="text-center sm:text-left sm:mr-3">
+              <p className="text-[13px]" style={{ color: C.goldLight }}>Hộp quà Tết 300g</p>
+              <p className={`${serif.className} text-4xl`} style={{ color: C.cream }}>{formatVnd(MAIN_BOX.price)}</p>
+            </div>
+            <GoldButton onClick={() => ask(MAIN_BOX)}>Nhận tư vấn & ảnh thật</GoldButton>
+          </div>
+          <p className="mt-4 text-center sm:text-left text-[13px]" style={{ color: "#b8c9bd" }}>
+            Nhận đơn đến 5/2/2027 · Giao tận nơi, kiểm hàng rồi mới trả tiền
+          </p>
+        </div>
+      </section>
+
+      {/* GUARANTEES STRIP */}
+      <section style={{ background: C.moss }}>
+        <div className="max-w-6xl mx-auto px-4 py-5 grid grid-cols-2 sm:grid-cols-5 gap-3">
+          {GUARANTEES.map(([icon, t], i) => (
+            <div key={t} className={`flex items-center gap-2 ${i === 4 ? "col-span-2 sm:col-span-1 justify-center sm:justify-start" : ""}`}>
+              <span className="text-xl">{icon}</span>
+              <span className="text-[13px] font-bold leading-tight" style={{ color: C.cream }}>{t}</span>
+            </div>
           ))}
         </div>
-      </nav>
+      </section>
 
-      <div className="max-w-5xl mx-auto px-4 pb-28">
-        {CHE_GROUPS.map((g) => (
-          <section key={g.key} id={g.key} className="scroll-mt-16 pt-6">
-            <h2 className="text-xl font-black text-gray-900">{g.label}</h2>
-            <p className="text-sm text-gray-600 mt-1">{g.intro}</p>
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {g.items.map((item) => (
-                <Card key={item.id} item={item} onAsk={() => ask(item)} />
+      {/* PAIN → ANSWER */}
+      <section className="max-w-3xl mx-auto px-5 py-14">
+        <Kicker>Đi biếu Tết</Kicker>
+        <H2>Ai mua trà biếu cũng từng lo</H2>
+        <div className="mt-8 grid gap-3">
+          {[
+            ["“Mua về pha nhạt, không mùi không vị”", "Mỗi bộ kèm gói 10g để bạn pha thử trước. Không hợp thì trả hộp chưa bóc trong 3 ngày."],
+            ["“Ảnh trên mạng đẹp, nhận về khác hẳn”", "Nhân viên chụp ảnh thật đúng hộp của bạn trước khi giao; nhận hàng được mở kiểm."],
+            ["“Hộp nhìn rẻ, đem biếu ngại”", "Hộp vàng nắp nam châm, lót lụa, kèm túi giấy. Hộp móp khi giao được đổi hộp mới."],
+          ].map(([q, a]) => (
+            <div key={q} className="rounded-2xl bg-white p-5 shadow-sm border" style={{ borderColor: "#eadfc4" }}>
+              <p className={`${serif.className} text-lg`} style={{ color: C.moss }}>{q}</p>
+              <p className="mt-1.5 text-[15px] text-gray-700 leading-relaxed">→ {a}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* MAIN PRODUCT */}
+      <section className="bg-white">
+        <div className="max-w-6xl mx-auto px-5 py-14 grid sm:grid-cols-2 gap-8 items-center">
+          <div className="grid grid-cols-2 gap-3">
+            <Pic srcs={IMG.benTrong} alt="Bên trong hộp quà: 3 hộp đỏ trên lụa vàng" className="col-span-2 w-full aspect-square object-cover rounded-2xl" />
+            <Pic srcs={IMG.hopDong} alt="Hộp quà và túi giấy" className="w-full aspect-square object-cover rounded-2xl" />
+            <Pic srcs={IMG.traKho} alt="Búp trà Thái Nguyên" className="w-full aspect-square object-cover rounded-2xl" />
+          </div>
+          <div>
+            <p className="text-[12px] font-bold tracking-[0.25em] uppercase" style={{ color: C.gold }}>Mẫu bán chạy</p>
+            <h3 className={`${serif.className} mt-2 text-3xl leading-tight`}>{MAIN_BOX.name}</h3>
+            <p className={`${serif.className} mt-3 text-4xl`} style={{ color: "#9b2c1f" }}>{formatVnd(MAIN_BOX.price)}</p>
+            <ul className="mt-5 space-y-3 text-[15px]">
+              {[
+                ["Hộp ngoài", "Màu vàng cứng cáp, nắp nam châm, lòng hộp lót lụa vàng"],
+                ["Bên trong", "3 hộp đỏ “Trà Đặc Sản”, tổng 300g Trà Tôm Nõn Thái Nguyên"],
+                ["Kèm theo", "Túi giấy để xách đi biếu + 1 gói 10g để pha thử"],
+                ["Vị trà", "Nước xanh vàng, thơm cốm, chát nhẹ đầu lưỡi rồi ngọt hậu"],
+                ["Biếu linh hoạt", "Biếu trọn một nhà, hoặc tách 3 hộp nhỏ cho 3 nơi"],
+              ].map(([k, v]) => (
+                <li key={k} className="flex gap-3">
+                  <span className="shrink-0 w-28 font-bold" style={{ color: C.moss }}>{k}</span>
+                  <span className="text-gray-700">{v}</span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-7">
+              <GoldButton full onClick={() => ask(MAIN_BOX)}>Đặt hộp quà 349K</GoldButton>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* TRIAL */}
+      <section className="relative overflow-hidden" style={{ background: C.ink }}>
+        <div className="max-w-6xl mx-auto px-5 py-14 grid sm:grid-cols-2 gap-8 items-center">
+          <div className="order-2 sm:order-1">
+            <p className="text-[12px] font-bold tracking-[0.25em] uppercase" style={{ color: C.gold }}>Nếm trước · biếu sau</p>
+            <h3 className={`${serif.className} mt-2 text-3xl sm:text-4xl leading-tight`} style={{ color: C.cream }}>
+              Chưa chắc vị? Nếm thử 3 loại chỉ {formatVnd(TRIAL.price)}
+            </h3>
+            <div className="mt-5 grid grid-cols-3 gap-2">
+              {["Trà Búp", "Trà Móc Câu", "Trà Tôm Nõn"].map((v, i) => (
+                <div key={v} className="rounded-xl py-3 text-center border" style={{ borderColor: `${C.gold}66`, background: "#ffffff0d" }}>
+                  <p className="text-[11px]" style={{ color: C.goldLight }}>Vị {i + 1}</p>
+                  <p className="font-bold text-[14px]" style={{ color: C.cream }}>{v}</p>
+                  <p className="text-[11px]" style={{ color: "#b8c9bd" }}>10g</p>
+                </div>
               ))}
             </div>
-          </section>
-        ))}
+            <ul className="mt-5 space-y-2 text-[15px]" style={{ color: "#d9e4dc" }}>
+              <li>✦ 39K đã gồm ship, nhận hàng mới trả tiền</li>
+              <li>✦ Pha lần lượt 3 vị, thấy rõ khác nhau từ búp thường tới Tôm Nõn</li>
+              <li>✦ Ưng thì đặt hộp quà, <b style={{ color: C.goldLight }}>trừ lại đủ 39K</b> (đến 25/1/2027)</li>
+            </ul>
+            <div className="mt-7">
+              <GoldButton onClick={() => ask(TRIAL)}>Đăng ký nếm thử 39K</GoldButton>
+            </div>
+          </div>
+          <Pic srcs={IMG.nemThu} alt="Gói nếm thử 3 vị trà" className="order-1 sm:order-2 w-full aspect-square object-cover rounded-2xl shadow-2xl" />
+        </div>
+      </section>
 
-        <section className="pt-8">
-          <h2 className="text-xl font-black text-gray-900">Mua ở đây có gì yên tâm</h2>
-          <ul className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3 text-[15px]">
-            {[
-              ["Trà làm tại xưởng Thái Nguyên", "Trà Minh Phương sao tại xưởng, nhãn túi ghi rõ cơ sở sản xuất."],
-              ["Ảnh thật trước khi giao", "Sale chụp đúng hộp sẽ giao gửi bạn xem trước."],
-              ["Kiểm tra hàng khi nhận", "Mở xem hàng rồi mới thanh toán."],
-              ["Hộp móp đổi hộp mới", "Quà biếu phải đẹp, hộp móp méo khi nhận được đổi."],
-            ].map(([t, d]) => (
-              <li key={t} className="rounded-xl bg-white border border-emerald-100 p-3">
-                <p className="font-bold text-emerald-800">{t}</p>
-                <p className="text-gray-600 text-sm mt-0.5">{d}</p>
-              </li>
+      {/* GUARANTEES DETAIL */}
+      <section className="max-w-6xl mx-auto px-5 py-14">
+        <Kicker>Cam kết của shop</Kicker>
+        <H2>5 điều để bạn yên tâm đặt</H2>
+        <div className="mt-8 grid sm:grid-cols-5 gap-3">
+          {GUARANTEES.map(([icon, t, d]) => (
+            <div key={t} className="rounded-2xl bg-white p-5 text-center shadow-sm border" style={{ borderColor: "#eadfc4" }}>
+              <div className="mx-auto h-12 w-12 rounded-full flex items-center justify-center text-2xl" style={{ background: C.cream, border: `1px solid ${C.gold}` }}>{icon}</div>
+              <p className="mt-3 font-black text-[15px]" style={{ color: C.moss }}>{t}</p>
+              <p className="mt-1 text-[13px] text-gray-600 leading-relaxed">{d}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* PICK BY RECIPIENT */}
+      <section className="bg-white">
+        <div className="max-w-6xl mx-auto px-5 py-14">
+          <Kicker>Chọn quà</Kicker>
+          <H2>Biếu ai, chọn hộp nào?</H2>
+          <div className="mt-8 grid sm:grid-cols-3 gap-5">
+            {BOXES.map((b) => (
+              <div key={b.id} className="rounded-2xl overflow-hidden border flex flex-col" style={{ borderColor: "#eadfc4" }}>
+                <div className="relative">
+                  <Pic srcs={b.images} alt={b.name} className="w-full aspect-[4/3] object-cover" />
+                  {b.badge && <span className="absolute top-3 left-3 rounded-full px-3 py-1 text-xs font-black" style={{ background: C.gold, color: C.ink }}>{b.badge}</span>}
+                </div>
+                <div className="p-5 flex flex-col flex-1">
+                  <p className="text-[13px] font-bold" style={{ color: C.gold }}>{b.forWho}</p>
+                  <h3 className={`${serif.className} mt-1 text-xl leading-snug`}>{b.name}</h3>
+                  <p className="mt-1 text-[13px] text-gray-600">{b.spec}</p>
+                  <ul className="mt-2 space-y-1 text-[13px] text-gray-700 flex-1">
+                    {b.points.map((p) => <li key={p}>✓ {p}</li>)}
+                  </ul>
+                  <p className={`${serif.className} mt-3 text-2xl`} style={{ color: "#9b2c1f" }}>{formatVnd(b.price)}</p>
+                  <button onClick={() => ask(b)} className="mt-3 w-full rounded-full py-3 font-bold text-white" style={{ background: C.moss }}>
+                    Nhận tư vấn mẫu này
+                  </button>
+                </div>
+              </div>
             ))}
-          </ul>
-        </section>
-      </div>
+          </div>
+        </div>
+      </section>
 
-      <div className="fixed bottom-0 inset-x-0 z-30 bg-white border-t border-emerald-100 p-3 sm:hidden">
-        <button onClick={() => ask(null)} className="w-full rounded-xl bg-red-600 text-white font-black py-3 text-base">
-          Nhận tư vấn chọn quà
-        </button>
+      {/* BULK */}
+      <section className="max-w-6xl mx-auto px-5 py-14">
+        <Kicker>Biếu nhiều nhà</Kicker>
+        <H2>Nhà nội, nhà ngoại, bác trưởng… một lần là xong</H2>
+        <p className="mt-3 text-center text-[15px] text-gray-700 max-w-2xl mx-auto">
+          Đặt cùng một mẫu cho tất cả, các suất đồng đều, không nhà nào hơn nhà nào. Nhà quan trọng nhất thì nâng lên hộp cao cấp.
+        </p>
+        <Pic srcs={IMG.bieuNhieu} alt="Nhiều hộp quà xếp đều" className="mt-8 w-full aspect-[16/9] object-cover rounded-2xl" />
+        <div className="mt-5 grid sm:grid-cols-2 gap-4">
+          {BULK.map((b) => (
+            <div key={b.id} className="rounded-2xl bg-white p-5 border" style={{ borderColor: "#eadfc4" }}>
+              <h3 className={`${serif.className} text-xl`}>{b.name}</h3>
+              <p className="mt-1 text-[14px] text-gray-600">{b.spec}</p>
+              <ul className="mt-2 space-y-1 text-[14px] text-gray-700">{b.points.map((p) => <li key={p}>✓ {p}</li>)}</ul>
+              <button onClick={() => ask(b)} className="mt-4 w-full rounded-full py-3 font-bold text-white" style={{ background: C.moss }}>
+                Nhận báo giá số lượng
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* ORIGIN */}
+      <section className="relative overflow-hidden" style={{ background: C.ink }}>
+        <Pic srcs={IMG.doiChe} alt="Đồi chè Thái Nguyên" className="absolute inset-0 w-full h-full object-cover opacity-30" />
+        <div className="relative max-w-6xl mx-auto px-5 py-16">
+          <Kicker>Nguồn gốc</Kicker>
+          <H2 light>Từ đồi chè tới hộp quà</H2>
+          <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-4">
+            {[
+              ["01", "Hái búp", "Chè hái về xưởng Minh Phương, Thái Nguyên."],
+              ["02", "Sao trong ngày", "Sao ngay trong ngày để giữ hương cốm."],
+              ["03", "Vò & ra mẻ", "Vò cho búp xoăn, rải nguội rồi mới đóng túi."],
+              ["04", "Đóng hộp quà", "Chia 3 hộp đỏ, xếp trên lụa vàng."],
+            ].map(([n, t, d]) => (
+              <div key={n} className="rounded-2xl p-5 border" style={{ borderColor: `${C.gold}55`, background: "#0f2a1fcc" }}>
+                <p className={`${serif.className} text-3xl`} style={{ color: C.gold }}>{n}</p>
+                <p className="mt-2 font-bold" style={{ color: C.cream }}>{t}</p>
+                <p className="mt-1 text-[13px]" style={{ color: "#b8c9bd" }}>{d}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* BREWING */}
+      <section className="bg-white">
+        <div className="max-w-6xl mx-auto px-5 py-14 grid sm:grid-cols-2 gap-8 items-center">
+          <Pic srcs={IMG.nuocTra} alt="Chén trà Thái nước xanh vàng" className="w-full aspect-[4/5] object-cover rounded-2xl" />
+          <div>
+            <p className="text-[12px] font-bold tracking-[0.25em] uppercase" style={{ color: C.gold }}>Pha cho ngon</p>
+            <h3 className={`${serif.className} mt-2 text-3xl leading-tight`}>4 bước pha ấm trà Thái</h3>
+            <ol className="mt-6 space-y-4">
+              {[
+                "Tráng ấm chén bằng nước sôi cho nóng đều.",
+                "Cho 5–7g trà, tráng nhanh một lượt rồi đổ bỏ.",
+                "Chế nước khoảng 80–85°C (nước sôi để nguội 2–3 phút).",
+                "Hãm 1–2 phút rồi rót: nước xanh vàng, thơm cốm, hậu ngọt.",
+              ].map((s, i) => (
+                <li key={s} className="flex gap-4">
+                  <span className={`${serif.className} shrink-0 h-9 w-9 rounded-full flex items-center justify-center`} style={{ background: C.moss, color: C.goldLight }}>{i + 1}</span>
+                  <span className="pt-1.5 text-[15px] text-gray-700">{s}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      {/* GIFT MOMENT + DAILY TEA */}
+      <section className="max-w-6xl mx-auto px-5 py-14 grid sm:grid-cols-2 gap-6">
+        <div className="rounded-2xl overflow-hidden relative" style={{ background: C.ink }}>
+          <Pic srcs={IMG.bieuTang} alt="Trao hộp quà Tết" className="w-full aspect-[4/5] object-cover opacity-80" />
+          <div className="absolute inset-x-0 bottom-0 p-6" style={{ background: `linear-gradient(0deg, ${C.ink}, transparent)` }}>
+            <p className={`${serif.className} text-2xl`} style={{ color: C.cream }}>Không về quê được?</p>
+            <p className="mt-1 text-[14px]" style={{ color: "#d9e4dc" }}>Shop giao thẳng tới nhà bố mẹ. Bạn chỉ cần gửi tên, số điện thoại, địa chỉ người nhận.</p>
+            <button onClick={() => ask(MAIN_BOX)} className="mt-4 rounded-full px-5 py-2.5 font-bold text-[14px]" style={{ background: C.gold, color: C.ink }}>Gửi quà về quê</button>
+          </div>
+        </div>
+        <div className="rounded-2xl bg-white border p-6 flex flex-col" style={{ borderColor: "#eadfc4" }}>
+          <Pic srcs={DAILY.images} alt={DAILY.name} className="w-full aspect-[4/3] object-cover object-top rounded-xl" />
+          <h3 className={`${serif.className} mt-4 text-2xl`}>{DAILY.name}</h3>
+          <p className="mt-1 text-[14px] text-gray-600 flex-1">{DAILY.spec}. Sale tư vấn loại hợp khẩu vị, uống hằng ngày hay tiếp khách.</p>
+          <button onClick={() => ask(DAILY)} className="mt-4 w-full rounded-full py-3 font-bold text-white" style={{ background: C.moss }}>Hỏi giá trà uống</button>
+        </div>
+      </section>
+
+      {/* FAQ */}
+      <section className="bg-white">
+        <div className="max-w-3xl mx-auto px-5 py-14">
+          <Kicker>Hỏi đáp</Kicker>
+          <H2>Câu anh chị hay hỏi</H2>
+          <div className="mt-8 divide-y" style={{ borderColor: "#eadfc4" }}>
+            {FAQ.map(([q, a]) => (
+              <details key={q} className="group py-4">
+                <summary className="cursor-pointer list-none flex justify-between gap-4 font-bold text-[16px]" style={{ color: C.moss }}>
+                  {q}
+                  <span className="shrink-0 transition group-open:rotate-45" style={{ color: C.gold }}>＋</span>
+                </summary>
+                <p className="mt-2 text-[15px] text-gray-700 leading-relaxed">{a}</p>
+              </details>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* FINAL CTA */}
+      <section style={{ background: C.ink }}>
+        <div className="max-w-2xl mx-auto px-5 py-16 text-center">
+          <Kicker>Đặt sớm cho kịp Tết</Kicker>
+          <H2 light>Để lại số, nhân viên gọi tư vấn & gửi ảnh thật hộp quà</H2>
+          <p className="mt-3 text-[15px]" style={{ color: "#d9e4dc" }}>Chưa phải đặt hàng. Bạn ưng mới chốt. Nhận đơn đến 5/2/2027.</p>
+          <div className="mt-7 flex flex-col sm:flex-row gap-3 justify-center">
+            <GoldButton onClick={() => ask(null)}>Nhận tư vấn chọn quà</GoldButton>
+            <a href={MESSENGER} target="_blank" rel="noopener" className="rounded-full px-7 py-3.5 font-bold text-[15px] border" style={{ borderColor: C.gold, color: C.goldLight }}>
+              Nhắn Messenger
+            </a>
+          </div>
+          <p className="mt-10 text-[12px]" style={{ color: "#8da394" }}>Trà Minh Phương · Quà biếu Thái Nguyên · phân phối bởi Phan Việt</p>
+        </div>
+      </section>
+
+      {/* STICKY MOBILE BAR */}
+      <div className="fixed bottom-0 inset-x-0 z-30 p-3 sm:hidden grid grid-cols-[1fr_2fr] gap-2" style={{ background: `${C.ink}f2` }}>
+        <a href={MESSENGER} target="_blank" rel="noopener" className="rounded-full py-3 text-center font-bold text-[14px] border" style={{ borderColor: C.gold, color: C.goldLight }}>
+          Messenger
+        </a>
+        <GoldButton full onClick={() => ask(null)}>Nhận tư vấn & ảnh thật</GoldButton>
       </div>
 
       {open && <ConsultForm item={picked} onClose={() => setOpen(false)} />}
-    </>
-  )
-}
-
-function Card({ item, onAsk }: { item: CheItem; onAsk: () => void }) {
-  const [img, setImg] = useState(0)
-  return (
-    <div className="rounded-2xl bg-white border border-emerald-100 overflow-hidden flex flex-col">
-      <div className="relative aspect-[4/5] bg-emerald-50">
-        <img src={item.images[img]} alt={item.name} className="w-full h-full object-cover object-[center_72%]" loading="lazy" />
-        {item.badge && (
-          <span className="absolute top-2 left-2 rounded-full bg-red-600 text-white text-xs font-black px-2.5 py-1">{item.badge}</span>
-        )}
-        {item.images.length > 1 && (
-          <div className="absolute bottom-2 inset-x-0 flex justify-center gap-1.5">
-            {item.images.map((_, i) => (
-              <button
-                key={i}
-                aria-label={`Ảnh ${i + 1}`}
-                onClick={() => setImg(i)}
-                className={`h-2 w-2 rounded-full ${i === img ? "bg-white" : "bg-white/50"}`}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="p-3 flex flex-col flex-1">
-        <h3 className="font-black text-gray-900 leading-snug">{item.name}</h3>
-        <p className="text-[13px] text-gray-600 mt-0.5">{item.spec}</p>
-        <p className="mt-2 font-black text-lg text-red-600">{item.price ? formatVnd(item.price) : "Báo giá khi tư vấn"}</p>
-        <ul className="mt-1 space-y-0.5 text-[13px] text-gray-700 flex-1">
-          {item.points.map((p) => (
-            <li key={p}>✓ {p}</li>
-          ))}
-        </ul>
-        <button onClick={onAsk} className="mt-3 w-full rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5">
-          Nhận tư vấn
-        </button>
-      </div>
     </div>
   )
 }
@@ -121,7 +382,7 @@ function Card({ item, onAsk }: { item: CheItem; onAsk: () => void }) {
 function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => void }) {
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
-  const [need, setNeed] = useState("")
+  const [need, setNeed] = useState(item?.id === "nem-thu" ? "Nếm thử 39K" : "")
   const [note, setNote] = useState("")
   const [state, setState] = useState<"idle" | "sending" | "done" | "error">("idle")
   const [err, setErr] = useState("")
@@ -167,59 +428,49 @@ function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => v
     }
   }
 
+  const input = "mt-1 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-base outline-none focus:border-[#163b2c]"
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center" onClick={onClose}>
-      <div className="bg-white w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 max-h-[92vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center" onClick={onClose}>
+      <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl p-5 max-h-[92vh] overflow-y-auto" style={{ background: C.cream }} onClick={(e) => e.stopPropagation()}>
         {state === "done" ? (
           <div className="text-center py-6">
-            <p className="text-2xl">🍵</p>
-            <p className="mt-2 font-black text-lg text-gray-900">Đã nhận thông tin của bạn</p>
-            <p className="mt-1 text-gray-600">Sale Trà Minh Phương sẽ gọi lại để tư vấn và gửi ảnh thật hộp quà.</p>
-            <button onClick={onClose} className="mt-5 w-full rounded-xl bg-emerald-700 text-white font-bold py-3">Đóng</button>
+            <p className="text-3xl">🍵</p>
+            <p className={`${serif.className} mt-2 text-xl`} style={{ color: C.ink }}>Đã nhận thông tin của bạn</p>
+            <p className="mt-1 text-gray-700">Nhân viên Trà Minh Phương sẽ gọi lại tư vấn và gửi ảnh thật hộp quà.</p>
+            <button onClick={onClose} className="mt-5 w-full rounded-full py-3 font-bold text-white" style={{ background: C.moss }}>Đóng</button>
           </div>
         ) : (
           <form onSubmit={submit}>
             <div className="flex items-start justify-between gap-3">
               <div>
-                <p className="font-black text-lg text-gray-900">Nhận tư vấn chọn trà</p>
+                <p className={`${serif.className} text-xl`} style={{ color: C.ink }}>Nhận tư vấn chọn quà</p>
                 {item && (
-                  <p className="text-sm text-emerald-800 font-semibold mt-0.5">
+                  <p className="text-sm font-semibold mt-0.5" style={{ color: C.moss }}>
                     {item.name}
                     {item.price ? ` · ${formatVnd(item.price)}` : ""}
                   </p>
                 )}
               </div>
-              <button type="button" onClick={onClose} aria-label="Đóng" className="text-gray-400 text-2xl leading-none">×</button>
+              <button type="button" onClick={onClose} aria-label="Đóng" className="text-gray-500 text-2xl leading-none">×</button>
             </div>
 
             <label className="block mt-4 text-sm font-semibold text-gray-700">Số điện thoại *</label>
-            <input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="VD: 0912 345 678"
-              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-base focus:border-emerald-600 outline-none"
-            />
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} inputMode="tel" autoComplete="tel" placeholder="VD: 0912 345 678" className={input} />
             {err && <p className="text-red-600 text-sm mt-1">{err}</p>}
 
             <label className="block mt-3 text-sm font-semibold text-gray-700">Tên của bạn</label>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              autoComplete="name"
-              placeholder="Anh/chị ..."
-              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2.5 text-base focus:border-emerald-600 outline-none"
-            />
+            <input value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="Anh/chị ..." className={input} />
 
-            <p className="mt-3 text-sm font-semibold text-gray-700">Bạn định mua để làm gì?</p>
+            <p className="mt-3 text-sm font-semibold text-gray-700">Bạn cần gì?</p>
             <div className="mt-1 flex flex-wrap gap-2">
               {NEEDS.map((n) => (
                 <button
                   type="button"
                   key={n}
                   onClick={() => setNeed(need === n ? "" : n)}
-                  className={`rounded-full px-3 py-1.5 text-sm border ${need === n ? "bg-emerald-700 border-emerald-700 text-white" : "border-gray-300 text-gray-700"}`}
+                  className="rounded-full px-3 py-1.5 text-sm border"
+                  style={need === n ? { background: C.moss, borderColor: C.moss, color: "#fff" } : { borderColor: "#c9c2b0", color: "#374151" }}
                 >
                   {n}
                 </button>
@@ -227,22 +478,13 @@ function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => v
             </div>
 
             <label className="block mt-3 text-sm font-semibold text-gray-700">Ghi chú (không bắt buộc)</label>
-            <textarea
-              value={note}
-              onChange={(e) => setNote(e.target.value)}
-              rows={2}
-              placeholder="VD: cần giao trước 25 tháng Chạp, giao 2 địa chỉ..."
-              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-base focus:border-emerald-600 outline-none"
-            />
+            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} placeholder="VD: gửi về quê cho bố ở Nam Định, cần trước 25 tháng Chạp..." className={input} />
 
-            {state === "error" && <p className="text-red-600 text-sm mt-2">Gửi chưa được, bạn thử lại hoặc gọi 0967 993 609.</p>}
-            <button
-              disabled={state === "sending"}
-              className="mt-4 w-full rounded-xl bg-red-600 disabled:opacity-60 text-white font-black py-3 text-base"
-            >
-              {state === "sending" ? "Đang gửi..." : "Gửi, sale gọi lại tư vấn"}
+            {state === "error" && <p className="text-red-600 text-sm mt-2">Gửi chưa được, bạn thử lại hoặc nhắn Messenger cho shop.</p>}
+            <button disabled={state === "sending"} className="mt-4 w-full rounded-full py-3.5 font-black text-base disabled:opacity-60" style={{ background: `linear-gradient(180deg, ${C.goldLight}, ${C.gold})`, color: C.ink }}>
+              {state === "sending" ? "Đang gửi..." : "Gửi, nhân viên gọi lại tư vấn"}
             </button>
-            <p className="mt-2 text-[12px] text-gray-500 text-center">Chưa phải đặt hàng. Sale gọi tư vấn, bạn ưng mới chốt.</p>
+            <p className="mt-2 text-[12px] text-gray-500 text-center">Chưa phải đặt hàng. Nhân viên gọi tư vấn, bạn ưng mới chốt.</p>
           </form>
         )}
       </div>
