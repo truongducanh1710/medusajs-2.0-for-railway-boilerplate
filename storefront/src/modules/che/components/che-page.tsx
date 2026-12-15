@@ -169,6 +169,26 @@ export default function ChePage() {
         </div>
       </section>
 
+      {/* REAL PHOTOS: the page is styled, so show unretouched shots to back the "ảnh thật" promise */}
+      <section className="max-w-6xl mx-auto px-5 py-14">
+        <Kicker>Không chỉnh sửa</Kicker>
+        <H2>Ảnh thật hộp quà &amp; túi trà</H2>
+        <p className="mt-3 text-center text-[15px] text-gray-700 max-w-2xl mx-auto">
+          Ảnh chụp bằng điện thoại, không qua chỉnh sửa. Khi tư vấn, nhân viên chụp đúng hộp sẽ giao cho bạn xem trước.
+        </p>
+        <div className="mt-8 grid grid-cols-2 gap-3 sm:gap-5 max-w-2xl mx-auto">
+          {[
+            ["/che/set4-mo.jpg", "Hộp quà 349K mở nắp: 3 hộp đỏ trên lụa vàng"],
+            ["/che/tui-minh-phuong.jpg", "Túi trà Minh Phương hút chân không"],
+          ].map(([src, cap]) => (
+            <figure key={src}>
+              <img src={src} alt={cap} loading="lazy" className="w-full aspect-[9/16] object-cover rounded-xl border" style={{ borderColor: "#eadfc4" }} />
+              <figcaption className="mt-1.5 text-center text-[12px] sm:text-[13px] text-gray-600">{cap}</figcaption>
+            </figure>
+          ))}
+        </div>
+      </section>
+
       {/* TRIAL */}
       <section className="relative overflow-hidden" style={{ background: C.ink }}>
         <div className="max-w-6xl mx-auto px-5 py-14 grid sm:grid-cols-2 gap-8 items-center">
