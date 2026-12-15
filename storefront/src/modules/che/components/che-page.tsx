@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Noto_Serif } from "next/font/google"
-import { BOXES, BULK, DAILY, FAQ, GUARANTEES, IMG, MAIN_BOX, NEEDS, TRIAL, formatVnd, type CheItem } from "../data"
+import { BOXES, BULK, DAILY, FAQ, GIFT, GIFT_END, GUARANTEES, IMG, MAIN_BOX, NEEDS, TRIAL, formatVnd, type CheItem } from "../data"
 import { getUtmFromCookie } from "@lib/utm"
 
 const serif = Noto_Serif({ subsets: ["vietnamese", "latin"], weight: ["600", "700"], display: "swap" })
@@ -117,6 +117,8 @@ export default function ChePage() {
           ))}
         </div>
       </section>
+
+      <GiftPromo onAsk={() => ask(GIFT)} />
 
       {/* PAIN → ANSWER */}
       <section className="max-w-3xl mx-auto px-5 py-14">
@@ -399,10 +401,56 @@ export default function ChePage() {
   )
 }
 
+/** Gift block with a live countdown to GIFT_END; renders nothing once the promo is over. */
+function GiftPromo({ onAsk }: { onAsk: () => void }) {
+  const end = new Date(GIFT_END).getTime()
+  const [left, setLeft] = useState<number | null>(null) // null until mounted: avoids SSR/client clock mismatch
+  useEffect(() => {
+    const tick = () => setLeft(Math.max(0, end - Date.now()))
+    tick()
+    const t = setInterval(tick, 1000)
+    return () => clearInterval(t)
+  }, [end])
+  if (left === 0) return null
+  const s = Math.floor((left ?? 0) / 1000)
+  const parts: [number, string][] = [
+    [Math.floor(s / 86400), "Ngày"],
+    [Math.floor((s % 86400) / 3600), "Giờ"],
+    [Math.floor((s % 3600) / 60), "Phút"],
+    [s % 60, "Giây"],
+  ]
+  return (
+    <section className="max-w-5xl mx-auto px-5 pt-12">
+      <div className="rounded-3xl overflow-hidden grid sm:grid-cols-2 shadow-xl border-2" style={{ borderColor: C.gold, background: "#fff" }}>
+        <img src="/che/qua-bo-am.jpg" alt="Bộ ấm chén sứ trắng quà tặng" className="w-full h-full object-cover aspect-[570/366] sm:aspect-auto" />
+        <div className="p-6 sm:p-8 text-center sm:text-left" style={{ background: C.ink }}>
+          <p className="inline-block rounded-full px-3 py-1 text-[12px] font-black tracking-wider uppercase" style={{ background: "#9b2c1f", color: "#fff" }}>🎁 Chương trình quà tặng</p>
+          <h2 className={`${serif.className} mt-3 text-[26px] sm:text-3xl leading-tight`} style={{ color: C.cream }}>
+            Tặng bộ ấm chén sứ trắng
+          </h2>
+          <p className="mt-2 text-[15px]" style={{ color: "#d9e4dc" }}>Để lại số điện thoại, nhân viên gọi báo cách nhận quà.</p>
+          <p className="mt-5 text-[12px] font-bold tracking-widest uppercase" style={{ color: C.goldLight }}>Chương trình kết thúc sau</p>
+          <div className="mt-2 flex justify-center sm:justify-start gap-2">
+            {parts.map(([v, l]) => (
+              <div key={l} className="w-16 rounded-xl py-2 text-center" style={{ background: "#ffffff12", border: `1px solid ${C.gold}66` }}>
+                <p className={`${serif.className} text-2xl tabular-nums`} style={{ color: C.cream }}>{left === null ? "--" : String(v).padStart(2, "0")}</p>
+                <p className="text-[11px]" style={{ color: C.goldLight }}>{l}</p>
+              </div>
+            ))}
+          </div>
+          <div className="mt-6">
+            <GoldButton onClick={onAsk}>Để lại số nhận quà</GoldButton>
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
 function ConsultForm({ item, onClose }: { item: CheItem | null; onClose: () => void }) {
   const [name, setName] = useState("")
   const [phone, setPhone] = useState("")
-  const [need, setNeed] = useState(item?.id === "nem-thu" ? "Nếm thử 39K" : "")
+  const [need, setNeed] = useState(item?.id === "nem-thu" ? "Nếm thử 39K" : item?.id === "qua-bo-am" ? "Nhận quà bộ ấm" : "")
   const [note, setNote] = useState("")
   const [state, setState] = useState<"idle" | "sending" | "done" | "error">("idle")
   const [err, setErr] = useState("")

@@ -41,6 +41,18 @@ export const MAIN_BOX: CheItem = {
   badge: "Bán chạy",
 }
 
+/** Gift promo: details (conditions, quantity) are deliberately left to the sales call.
+ *  Countdown ends at GIFT_END (VN time); after that the block hides itself. */
+export const GIFT_END = "2026-12-31T23:59:59+07:00"
+export const GIFT: CheItem = {
+  id: "qua-bo-am",
+  name: "Quà tặng: bộ ấm chén sứ trắng",
+  spec: "Để lại số, nhân viên báo cách nhận quà",
+  price: 0,
+  images: ["/che/qua-bo-am.jpg"],
+  points: [],
+}
+
 export const TRIAL: CheItem = {
   id: "nem-thu",
   name: "Gói nếm thử 3 vị",
@@ -114,7 +126,7 @@ export const GUARANTEES: [string, string, string][] = [
   ["🎁", "Hộp móp, đổi hộp mới", "Quà biếu phải đẹp: hộp móp khi giao được đổi."],
 ]
 
-export const NEEDS = ["Biếu 1 nhà", "Biếu 2–3 nhà", "Biếu 4–6 nhà", "Từ 10 hộp", "Nếm thử 39K", "Mua uống"]
+export const NEEDS = ["Biếu 1 nhà", "Biếu 2–3 nhà", "Biếu 4–6 nhà", "Từ 10 hộp", "Nếm thử 39K", "Nhận quà bộ ấm", "Mua uống"]
 
 export const FAQ: [string, string][] = [
   ["Trà là loại gì?", "Hộp 349K là Trà Tôm Nõn Thái Nguyên của xưởng Minh Phương, chè hái về sao ngay trong ngày tại xưởng. Pha ra nước xanh vàng, thơm cốm, chát nhẹ đầu lưỡi rồi ngọt hậu."],
