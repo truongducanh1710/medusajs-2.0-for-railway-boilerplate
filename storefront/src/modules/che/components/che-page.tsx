@@ -12,20 +12,30 @@ const BACKEND = process.env.NEXT_PUBLIC_MEDUSA_BACKEND_URL || "https://api.phanv
 const PUB_KEY = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY || ""
 const PHONE_RE = /^(0|\+84)[0-9]{8,9}$/
 const MESSENGER = "https://m.me/1465853889953173"
-/** Dataset of the Trà Minh Phương page (owned by Phanviet Invest, shared to ADS329): web Lead ads optimise on it. */
-const TMP_PIXEL = "2280195902545453"
+/** Fallback when the pixel holder product (admin: "Trà Minh Phương", handle tra-minh-phuong) can't be read. */
+const TMP_PIXEL_FALLBACK = "2280195902545453"
 const cookie = (k: string) => (typeof document === "undefined" ? "" : document.cookie.split("; ").find((c) => c.startsWith(k + "="))?.split("=")[1] ?? "")
 
-/** Adds the tea pixel next to the store pixel that the layout loads, and sends it a PageView. */
+/** Adds the tea pixel (ID from the pixel holder product's metadata) next to the store pixel the layout loads. */
 function useTeaPixel() {
   useEffect(() => {
+    let id = TMP_PIXEL_FALLBACK
+    let ready = false
+    let fetched = false
     const go = () => {
-      window.fbq?.("init", TMP_PIXEL)
-      window.fbq?.("trackSingle", TMP_PIXEL, "PageView")
+      if (!ready || !fetched || !id) return
+      window.fbq?.("init", id)
+      window.fbq?.("trackSingle", id, "PageView")
     }
-    if ((window as any).__fbqReady) go()
-    else window.addEventListener("fbq:ready", go, { once: true })
-    return () => window.removeEventListener("fbq:ready", go)
+    const onReady = () => { ready = true; go() }
+    fetch(`${BACKEND}/store/tu-van?page=che-thai-nguyen`, { headers: { "x-publishable-api-key": PUB_KEY } })
+      .then((r) => r.json())
+      .then((j) => { if (j?.pixel_id) id = String(j.pixel_id) })
+      .catch(() => {})
+      .finally(() => { fetched = true; go() })
+    if ((window as any).__fbqReady) onReady()
+    else window.addEventListener("fbq:ready", onReady, { once: true })
+    return () => window.removeEventListener("fbq:ready", onReady)
   }, [])
 }
 

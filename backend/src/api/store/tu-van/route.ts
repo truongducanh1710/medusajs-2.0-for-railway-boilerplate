@@ -1,13 +1,37 @@
 import { MedusaRequest, MedusaResponse } from "@medusajs/framework"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { randomUUID } from "crypto"
 import { PANCAKE_API_BASE, PANCAKE_API_KEY, PANCAKE_SHOP_ID, PANCAKE_WAREHOUSE_ID } from "../../../lib/constants"
 import { MKT_PANCAKE_UUID, extractMktCode } from "../../../lib/pancake"
 import { sendCAPIEvent } from "../../../lib/fb-capi"
 
-// Per-page pixel for server-side Lead (dedup with the browser event via event_id).
-// The token lives only in Railway env, never in the repo.
-const PAGE_PIXELS: Record<string, { pixel: string; token: string }> = {
-  "che-thai-nguyen": { pixel: process.env.CHE_FB_PIXEL_ID || "2280195902545453", token: process.env.CHE_FB_CAPI_TOKEN || "" },
+// Per-page pixel: read from the metadata of a draft "pixel holder" product, so the pixel ID and
+// CAPI token are edited in the admin product page ("Facebook Pixel (sản phẩm này)"), never in the repo.
+const PAGE_PIXEL_PRODUCT: Record<string, string> = { "che-thai-nguyen": "tra-minh-phuong" }
+const pixelCache = new Map<string, { at: number; pixel: string; token: string }>()
+
+async function pagePixel(scope: any, page: string): Promise<{ pixel: string; token: string } | null> {
+  const handle = PAGE_PIXEL_PRODUCT[page]
+  if (!handle) return null
+  const hit = pixelCache.get(handle)
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit
+  try {
+    const { data } = await scope.resolve(ContainerRegistrationKeys.QUERY).graph({ entity: "product", fields: ["metadata"], filters: { handle } })
+    const m = (data?.[0]?.metadata ?? {}) as Record<string, any>
+    const v = { at: Date.now(), pixel: String(m.fb_pixel_id ?? "").trim(), token: String(m.fb_capi_token ?? "").trim() }
+    pixelCache.set(handle, v)
+    return v
+  } catch (e: any) {
+    console.warn("[tu-van] pixel lookup failed:", e?.message)
+    return hit ?? null
+  }
+}
+
+/** GET /store/tu-van?page=che-thai-nguyen → { pixel_id } for the landing's browser pixel (token never leaves the server). */
+export async function GET(req: MedusaRequest, res: MedusaResponse) {
+  const px = await pagePixel(req.scope, clip((req.query as any).page, 60))
+  res.setHeader("Cache-Control", "public, max-age=300")
+  return res.json({ pixel_id: px?.pixel || null })
 }
 
 /**
@@ -53,8 +77,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
 
   if (isDuplicate(`${phone}|${productId}`)) return res.json({ ok: true, deduped: true })
 
-  const px = PAGE_PIXELS[clip(b.page, 60)]
-  if (px?.token) {
+  const px = await pagePixel(req.scope, clip(b.page, 60))
+  if (px?.pixel && px.token) {
     const fwd = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim()
     // Fire-and-forget: a Meta outage must not block the lead.
     sendCAPIEvent({
