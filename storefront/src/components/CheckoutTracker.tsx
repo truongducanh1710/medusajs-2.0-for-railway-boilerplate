@@ -13,7 +13,6 @@ export default function CheckoutTracker({
   currency,
   numItems,
   productPixelId,
-  productCapiToken,
   skipProductPixelInit = false,
   tiktokPixelId,
 }: {
@@ -22,7 +21,6 @@ export default function CheckoutTracker({
   currency: string
   numItems: number
   productPixelId?: string
-  productCapiToken?: string
   // Checkout popup on the product page: ProductPixelTracker already inited the product pixel
   skipProductPixelInit?: boolean
   tiktokPixelId?: string
@@ -67,9 +65,9 @@ export default function CheckoutTracker({
       // CAPI — store pixel
       sendCAPIViaRoute({ eventName: "InitiateCheckout", eventId: icId, eventSourceUrl: window.location.href, customData })
 
-      // CAPI — product's own pixel
-      if (productPixelId && productCapiToken) {
-        sendCAPIViaRoute({ eventName: "InitiateCheckout", eventId: icId, eventSourceUrl: window.location.href, pixelId: productPixelId, capiToken: productCapiToken, customData })
+      // CAPI — product's own pixel (the backend skips pixels without a token)
+      if (productPixelId) {
+        sendCAPIViaRoute({ eventName: "InitiateCheckout", eventId: icId, eventSourceUrl: window.location.href, pixelId: productPixelId, customData })
       }
     }
 

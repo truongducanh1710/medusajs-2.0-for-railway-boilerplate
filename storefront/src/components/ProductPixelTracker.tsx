@@ -19,7 +19,6 @@ export default function ProductPixelTracker({
   price,
   currency,
   productPixelId,
-  productCapiToken,
   tiktokPixelId,
 }: {
   pixelIds: string[]
@@ -28,7 +27,6 @@ export default function ProductPixelTracker({
   price: number
   currency: string
   productPixelId?: string
-  productCapiToken?: string
   tiktokPixelId?: string
 }) {
   const scrollFired = useRef(new Set<number>())
@@ -74,7 +72,7 @@ export default function ProductPixelTracker({
         { eventID: eventId }
       )
 
-      // CAPI — global pixel (token from store metadata, handled server-side)
+      // CAPI — global pixel (token looked up by the backend)
       sendCAPIViaRoute({
         eventName: "ViewContent",
         eventId,
@@ -88,14 +86,13 @@ export default function ProductPixelTracker({
         },
       })
 
-      // CAPI — per-product pixel (only when has own token)
-      if (productPixelId && productCapiToken) {
+      // CAPI — per-product pixel (the backend skips pixels without a token)
+      if (productPixelId) {
         sendCAPIViaRoute({
           eventName: "ViewContent",
           eventId,
           eventSourceUrl: window.location.href,
           pixelId: productPixelId,
-          capiToken: productCapiToken,
           customData: {
             content_ids: [productId],
             content_name: productTitle,

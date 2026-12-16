@@ -11,7 +11,6 @@ export default function PurchaseTracker({
   currency,
   contentIds,
   productPixelId,
-  productCapiToken,
   paymentMethod = "cod",
   tiktokPixelId,
 }: {
@@ -20,7 +19,6 @@ export default function PurchaseTracker({
   currency: string
   contentIds: string[]
   productPixelId?: string
-  productCapiToken?: string
   paymentMethod?: string
   tiktokPixelId?: string
 }) {
@@ -69,14 +67,13 @@ export default function PurchaseTracker({
       customData,
     })
 
-    // CAPI → pixel riêng sản phẩm (nếu có)
-    if (productPixelId && productCapiToken) {
+    // CAPI → pixel riêng sản phẩm (nếu có; backend bỏ qua pixel không có token)
+    if (productPixelId) {
       sendCAPIViaRoute({
         eventName,
         eventId,
         eventSourceUrl: window.location.href,
         pixelId: productPixelId,
-        capiToken: productCapiToken,
         customData,
       })
     }

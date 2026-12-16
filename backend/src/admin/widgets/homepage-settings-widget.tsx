@@ -1,5 +1,6 @@
 import { defineWidgetConfig } from "@medusajs/admin-sdk"
 import React, { useEffect, useRef, useState } from "react"
+import { pixelFieldsError } from "../../lib/pixel-fields"
 
 // ── Image upload + picker ──────────────────────────────────────────────────
 function ImageField({ label, hint, value, onChange, previewFit = "cover", previewBg = "transparent", previewValue }: {
@@ -136,6 +137,8 @@ function HomepageSettingsWidget() {
 
   const save = async () => {
     if (!storeId) { setSaveError("Chưa load được store ID"); return }
+    const invalid = pixelFieldsError(val("fb_pixel_id"), val("fb_capi_token"))
+    if (invalid) { setSaveError(invalid); return }
     setSaving(true)
     setSaveError("")
     try {
@@ -276,13 +279,15 @@ function HomepageSettingsWidget() {
           <div style={{ fontSize: 11, color: "#9ca3af", marginBottom: 6 }}>Lấy từ Meta Events Manager → Pixel → Settings → Conversions API → Generate access token</div>
           <input
             type="password"
+            name="fb-capi-token"
+            autoComplete="new-password"
             value={val("fb_capi_token")}
             onChange={e => set("fb_capi_token")(e.target.value)}
             placeholder="EAAxxxxx..."
             style={{ width: "100%", padding: "7px 10px", border: "1px solid #e5e7eb", borderRadius: 8, fontSize: 12, outline: "none", boxSizing: "border-box" }}
           />
           {val("fb_capi_token") && (
-            <div style={{ marginTop: 4, fontSize: 11, color: "#22c55e" }}>✅ Token đã được lưu ({val("fb_capi_token").slice(0, 8)}...)</div>
+            <div style={{ marginTop: 4, fontSize: 11, color: "#22c55e" }}>✅ Đã có token</div>
           )}
         </div>
         <div style={{ background: "#f0f9ff", border: "1px solid #bae6fd", borderRadius: 8, padding: "10px 14px", fontSize: 12, color: "#0369a1" }}>

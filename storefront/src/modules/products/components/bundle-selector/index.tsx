@@ -436,7 +436,6 @@ export default function BundleSelector({ product, region }: Props) {
           currency={(region.currency_code ?? "vnd").toUpperCase()}
           numItems={selected}
           productPixelId={productMeta.fb_pixel_id}
-          productCapiToken={productMeta.fb_capi_token}
           tiktokPixelId={productMeta.tiktok_pixel_id}
           skipProductPixelInit
         />

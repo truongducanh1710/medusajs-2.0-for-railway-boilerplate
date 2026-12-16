@@ -1,11 +1,12 @@
 import { createHash } from "crypto"
+import { isCapiToken, isPixelId } from "./pixel-fields"
 
-const FB_API_VERSION = "v21.0"
+export const FB_API_VERSION = "v21.0"
 const FB_ACCESS_TOKEN = process.env.FB_ACCESS_TOKEN ?? ""
 
 // Fallback env var — dùng khi store metadata chưa load được
-const PX_CHUNG = process.env.FB_PIXEL_ID ?? "4200470043598330"
-const PX_CHUNG_TOKEN = process.env.FB_CAPI_ACCESS_TOKEN ?? FB_ACCESS_TOKEN
+export const PX_CHUNG = process.env.FB_PIXEL_ID ?? "4200470043598330"
+export const PX_CHUNG_TOKEN = process.env.FB_CAPI_ACCESS_TOKEN ?? FB_ACCESS_TOKEN
 
 function sha256(value: string): string {
   return createHash("sha256").update(value.trim().toLowerCase()).digest("hex")
@@ -210,7 +211,7 @@ export async function sendCompleteRegistrationEvent(params: {
   await sendToPixel(pxChung, pxChungToken)
 
   // 2. Pixel riêng sản phẩm (nếu khác pixel chung và có token)
-  if (params.productPixelId && params.productCapiToken && params.productPixelId !== pxChung) {
+  if (params.productPixelId && params.productCapiToken && isPixelId(params.productPixelId) && isCapiToken(params.productCapiToken) && params.productPixelId !== pxChung) {
     await sendToPixel(params.productPixelId, params.productCapiToken)
   }
   return ketQua
@@ -277,7 +278,7 @@ export async function sendPurchaseEvent(params: {
   await sendCAPIEvent({ ...baseEvent, pixel_id: pxChung, access_token: pxChungToken })
 
   // 2. Pixel riêng sản phẩm (nếu khác pixel chung và có token)
-  if (params.productPixelId && params.productCapiToken && params.productPixelId !== pxChung) {
+  if (params.productPixelId && params.productCapiToken && isPixelId(params.productPixelId) && isCapiToken(params.productCapiToken) && params.productPixelId !== pxChung) {
     await sendCAPIEvent({ ...baseEvent, pixel_id: params.productPixelId, access_token: params.productCapiToken })
   }
 }

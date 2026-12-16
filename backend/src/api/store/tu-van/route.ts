@@ -4,6 +4,7 @@ import { randomUUID } from "crypto"
 import { PANCAKE_API_BASE, PANCAKE_API_KEY, PANCAKE_SHOP_ID, PANCAKE_WAREHOUSE_ID } from "../../../lib/constants"
 import { MKT_PANCAKE_UUID, extractMktCode } from "../../../lib/pancake"
 import { sendCAPIEvent } from "../../../lib/fb-capi"
+import { isCapiToken, isPixelId } from "../../../lib/pixel-fields"
 
 // Per-page pixel: read from the metadata of a draft "pixel holder" product, so the pixel ID and
 // CAPI token are edited in the admin product page ("Facebook Pixel (sản phẩm này)"), never in the repo.
@@ -31,7 +32,7 @@ async function pagePixel(scope: any, page: string): Promise<{ pixel: string; tok
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const px = await pagePixel(req.scope, clip((req.query as any).page, 60))
   res.setHeader("Cache-Control", "public, max-age=300")
-  return res.json({ pixel_id: px?.pixel || null })
+  return res.json({ pixel_id: px && isPixelId(px.pixel) ? px.pixel : null })
 }
 
 /**
@@ -78,7 +79,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
   if (isDuplicate(`${phone}|${productId}`)) return res.json({ ok: true, deduped: true })
 
   const px = await pagePixel(req.scope, clip(b.page, 60))
-  if (px?.pixel && px.token) {
+  if (isPixelId(px?.pixel) && isCapiToken(px?.token) && px) {
     const fwd = String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim()
     // Fire-and-forget: a Meta outage must not block the lead.
     sendCAPIEvent({

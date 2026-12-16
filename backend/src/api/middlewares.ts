@@ -3,6 +3,7 @@ import type { MedusaNextFunction, MedusaRequest, MedusaResponse } from "@medusaj
 import { Modules } from "@medusajs/framework/utils"
 import multer from "multer"
 import { validateBundleShippingCart } from "../lib/bundle-shipping"
+import { publicMetadataFilter } from "../lib/public-metadata"
 import { ROLE_PRESETS } from "../admin/lib/permissions"
 import { FREELANCE_ROLE } from "../lib/freelance-scope"
 import { freelanceGuard } from "./_freelance-guard"
@@ -149,6 +150,9 @@ const extensionCors = (req: MedusaRequest, res: MedusaResponse, next: MedusaNext
 
 export default defineMiddlewares({
   routes: [
+    // No method → global middleware, runs before every /store route (core ones included).
+    { matcher: "/store", middlewares: [publicMetadataFilter] },
+    { matcher: "/store/capi", method: ["POST"], bodyParser: { sizeLimit: "16kb" } },
     { matcher: "/store/carts/:id/bundle-shipping", method: ["POST"], bodyParser: { sizeLimit: "10kb" } },
     { matcher: "/store/carts/:id/group-lines", method: ["POST"], bodyParser: { sizeLimit: "10kb" } },
     { matcher: "/store/track/event", method: ["POST"], bodyParser: { sizeLimit: "16kb" } },

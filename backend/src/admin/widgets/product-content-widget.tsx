@@ -1,6 +1,7 @@
 import { defineWidgetConfig } from "@medusajs/admin-sdk"
 import React, { useEffect, useRef, useState } from "react"
 import ProductPageBuilder from "../components/product-page-builder"
+import { pixelFieldsError } from "../../lib/pixel-fields"
 
 // ─── Version history types ────────────────────────────────────────────────────
 type ContentVersion = {
@@ -626,6 +627,8 @@ function PixelSection({ productId }: { productId: string }) {
   }, [productId])
 
   const savePixel = async () => {
+    const invalid = pixelFieldsError(pixelId, capiToken)
+    if (invalid) { setError(invalid); return }
     setSaving(true)
     setError("")
     try {
@@ -635,8 +638,8 @@ function PixelSection({ productId }: { productId: string }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           metadata: {
-            fb_pixel_id: pixelId || null,
-            fb_capi_token: capiToken || null,
+            fb_pixel_id: pixelId.trim() || null,
+            fb_capi_token: capiToken.trim() || null,
           }
         })
       })
@@ -659,13 +662,13 @@ function PixelSection({ productId }: { productId: string }) {
       <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <div>
           <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#6b7280", marginBottom: 3 }}>Pixel ID</label>
-          <input type="text" value={pixelId} onChange={e => setPixelId(e.target.value)}
+          <input type="text" name="fb-pixel-id" autoComplete="off" inputMode="numeric" value={pixelId} onChange={e => setPixelId(e.target.value)}
             placeholder="Ví dụ: 1234567890123456"
             style={{ width: "100%", padding: "6px 10px", border: "1px solid #c7d7fc", borderRadius: 6, fontSize: 13, boxSizing: "border-box" }} />
         </div>
         <div>
           <label style={{ display: "block", fontSize: 12, fontWeight: 600, color: "#6b7280", marginBottom: 3 }}>Access Token CAPI (server-side)</label>
-          <input type="password" value={capiToken} onChange={e => setCapiToken(e.target.value)}
+          <input type="password" name="fb-capi-token" autoComplete="new-password" value={capiToken} onChange={e => setCapiToken(e.target.value)}
             placeholder="EAAxxxx... (không lộ ra client)"
             style={{ width: "100%", padding: "6px 10px", border: "1px solid #c7d7fc", borderRadius: 6, fontSize: 13, boxSizing: "border-box" }} />
         </div>
