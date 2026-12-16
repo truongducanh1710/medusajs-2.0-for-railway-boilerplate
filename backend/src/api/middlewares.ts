@@ -294,6 +294,8 @@ export default defineMiddlewares({
     // Sale ghi kết quả cuộc gọi / sửa đơn sang POS. Sale hiện có quyền lệch nhau (Linh: don-hang.edit,
     // HADTT: cskh-goi-khach.call) — quyền nào trong 2 cũng là người được gọi + xác nhận đơn.
     { matcher: "/admin/pancake-sync/call-board/result", method: ["POST"], middlewares: [requireAnyPerm("page.don-hang.edit", "page.cskh-goi-khach.call")] },
+    // Cuộc gọi AI xác nhận đơn web: có bản chép lời + gọi thử tốn tiền → chỉ admin.
+    { matcher: "/admin/voice-calls*", method: ["GET", "POST"], middlewares: [requirePerm("page.ai-settings.manage")] },
     { matcher: "/admin/pancake-sync/orders*", method: ["GET"], middlewares: [requirePerm("page.don-hang.view")] },
     { matcher: "/admin/pancake-sync/orders/*", method: ["POST", "PUT", "PATCH"], middlewares: [requirePerm("page.don-hang.edit")] },
     { matcher: "/admin/pages*", method: ["GET"], middlewares: [requirePerm("page.pages.view")] },

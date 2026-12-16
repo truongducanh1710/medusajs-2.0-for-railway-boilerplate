@@ -6,6 +6,8 @@ import {
   attemptHasNote, parseCallbackAt, computeNextAction,
   computePriority, interleave, warmReputations, cachedReputation,
 } from "../../../../../lib/sale-queue"
+import { aiStatesForQueue } from "../../../../../lib/voice-calls"
+import { NOTE_PREFIX, fmtVnTime } from "../../../../../lib/voice-rules"
 
 const MIN = 60_000
 
@@ -78,6 +80,16 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     await warmReputations(repPhones, 3000)
     void warmReputations(repPhones, 30_000).catch(() => {})
 
+    // phanviet.vn orders the AI is calling or has just handed over (empty while the AI is off).
+    const aiStates = await aiStatesForQueue(rows.filter((r: any) => r.status === 0).map((r: any) => {
+      const createdAt = new Date(r.pancake_created_at).getTime()
+      const people = [
+        ...(Array.isArray(r.notes) ? r.notes : []).filter((n: any) => !String(n.message ?? "").startsWith(NOTE_PREFIX)).map((n: any) => Number(n.at_ms) || now),
+        ...(callsByKey.get(phoneKey(r.customer_phone)) ?? []).filter((c) => c.at >= createdAt - 10 * MIN).map((c) => c.at),
+      ]
+      return { id: String(r.id), createdAt, humanTouchedAt: people.length ? Math.max(...people) : null }
+    }), now)
+
     const queue: any[] = []
     const waiting: any[] = []
     for (const r of rows) {
@@ -124,7 +136,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
       const lastCall = attempts[attempts.length - 1]
       const lastTouchAt = Math.max(lastNote?.at ?? 0, lastCall?.end ?? 0) || null
       const attemptCount = Math.max(notes.length, attempts.length)
-      const next = computeNextAction({
+      let next = computeNextAction({
         createdAt,
         attempts: attemptCount,
         lastTouchAt,
@@ -132,6 +144,10 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
         customerDeclined: tags.some((t) => /khách không đặt/i.test(t)),
         now,
       })
+      const ai = aiStates.get(String(r.id))
+      if (ai?.state === "calling") next = { code: "callback", label: "AI đang gọi", dueAt: now + 5 * MIN }
+      else if (ai?.state === "scheduled") next = { code: "callback", label: `AI gọi lần ${ai.attempt} lúc ${fmtVnTime(ai.dueAt)}`, dueAt: Math.max(ai.dueAt, now + MIN) }
+      else if (ai?.state === "handoff") next = { code: "callback", label: `AI: ${ai.label}`, dueAt: ai.since }
       const bucket = next.code === "cancel" ? "cancel"
         : next.dueAt < now - 30 * MIN ? "overdue"
         : next.dueAt <= now ? "now"
