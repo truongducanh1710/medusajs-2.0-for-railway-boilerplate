@@ -27,6 +27,8 @@ const TEMPLATE = Number(process.env.VOICE_TEMPLATE_VERSION) || 5
 const CALL = Number(process.env.VOICE_CALL_VERSION) || 6
 /** One call at a time: calls share version CALL. More lines need one version per line. */
 const MAX_LINES = 1
+/** Longer than any real call (3 min talk + ringing): still open means its end was lost. */
+const STUCK = 5 * MIN
 const MAX_SECONDS = 240
 
 type Refresh = (orderId: string) => Promise<unknown>
@@ -182,11 +184,13 @@ async function arm(): Promise<void> {
   timer = null
   if (!(await liveSince())) return
   const { rows: [r] } = await getPool().query(
-    `SELECT (SELECT min(due_at) FROM voice_schedule WHERE status = 'cho') AS due, (SELECT count(*)::int FROM voice_call WHERE status = 'dang_goi') AS busy`)
-  if (!r.due || r.busy >= MAX_LINES) return
-  const at = Math.max(+new Date(r.due), await pausedUntil())
+    `SELECT (SELECT min(due_at) FROM voice_schedule WHERE status = 'cho') AS due, (SELECT min(created_at) FROM voice_call WHERE status = 'dang_goi') AS busy`)
+  if (!r.due && !r.busy) return
+  // While a call is open the alarm only guards it: Firetell can lose the hang-up (#102644, 16/12).
+  const at = r.busy ? +new Date(r.busy) + STUCK + 5000 : Math.max(+new Date(r.due), await pausedUntil())
+  const ring = r.busy ? () => sweep() : runDue
   if (timer) clearTimeout(timer) // two arm() calls can overlap across the awaits above
-  timer = setTimeout(() => { timer = null; void runDue() }, Math.min(Math.max(at - Date.now(), 1000), 12 * 60 * MIN))
+  timer = setTimeout(() => { timer = null; ring().catch((e) => console.error("[voice] báo thức:", e.message)) }, Math.min(Math.max(at - Date.now(), 1000), 12 * 60 * MIN))
 }
 
 /** 3 failed dials in a row (no credit, trunk down…) → wait 30 minutes. */
@@ -281,14 +285,17 @@ export async function runDue(): Promise<void> {
 async function loadOrderIntoAgent(context: any): Promise<void> {
   const t = (await firetell("GET", `/voice-agents/${AGENT}?version=${TEMPLATE}`)).settings
   if (t?.version !== TEMPLATE || !String(t.instructions).includes("{{DON_HANG}}")) throw new Error(`Kịch bản mẫu (bản ${TEMPLATE}) thiếu {{DON_HANG}}`)
-  const instructions = t.instructions.replace("{{DON_HANG}}", () => orderBlock(context))
+  // Template greeting left empty = the agent opens the call itself, from the order block (shop decision 16/12).
+  const hello = String(t.greeting_message ?? "").trim() ? greeting(context) : null
+  const instructions = t.instructions.replace("{{DON_HANG}}", () => orderBlock(context, !!hello))
   const copy = ["provider", "model_id", "voice_id", "language", "temperature", "speed", "enable_noise_reduction", "enable_conversation_memory",
     "enable_recording", "max_call_duration_seconds", "builtin_tools", "tools_id", "knowledge_base_ids"]
   await firetell("PATCH", `/voice-agents/${AGENT}/settings`, {
-    version: CALL, instructions, ...Object.fromEntries(copy.map((k) => [k, t[k]])),
+    // Not welcome_message in calls/make: the one call made with it stayed silent (#102644, 16/12).
+    version: CALL, instructions, greeting_message: hello, ...Object.fromEntries(copy.map((k) => [k, t[k]])),
   })
   const got = (await firetell("GET", `/voice-agents/${AGENT}?version=${CALL}`)).settings
-  if (got?.version !== CALL || got.instructions !== instructions) throw new Error("Firetell chưa nhận kịch bản của đơn này")
+  if (got?.version !== CALL || got.instructions !== instructions || (got.greeting_message || null) !== hello) throw new Error("Firetell chưa nhận kịch bản của đơn này")
 }
 
 /** Insert first (the row is the lock), dial second. Null = another call is open. */
@@ -308,7 +315,7 @@ export async function dial(c: { order_id: string; phone: string; attempt: number
       from: { number: FROM, name: "Gia Dung Phan Viet" },
       to: { number: `+84${key}` },
       max_duration: MAX_SECONDS + 30,
-      actions: [{ action: "connect_voice_agent", params: { voice_agent_id: AGENT, version: CALL, welcome_message: greeting(c.context), timeout: 30, max_duration_seconds: MAX_SECONDS } }],
+      actions: [{ action: "connect_voice_agent", params: { voice_agent_id: AGENT, version: CALL, timeout: 30, max_duration_seconds: MAX_SECONDS } }],
     })
     const callId = r.call_id ?? r.data?.call_id
     if (!callId) throw new Error("Firetell không trả về call_id")
@@ -448,7 +455,7 @@ export async function sweep(refresh?: Refresh): Promise<void> {
     const list: any[] = (await firetell("GET", "/calls?limit=50")).data ?? []
     for (const row of open) {
       const call = list.find((c) => row.call_id && c.id === row.call_id && c.end_time)
-      if (call || Date.now() - +new Date(row.created_at) > 15 * MIN) await closeCall(row.id, call ?? null, refresh)
+      if (call || Date.now() - +new Date(row.created_at) > STUCK) await closeCall(row.id, call ?? null, refresh)
     }
   }
   // Claimed, but the server died before dialing or before planning the next step.

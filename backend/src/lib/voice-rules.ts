@@ -127,7 +127,11 @@ export function orderContext(o: any, attempt: number, readAddress: string | null
   const missing = readAddress ? [] : missingAddress(o)
   const who = nameCase(String(o.bill_full_name ?? "").trim())
   const a = o.shipping_address ?? {}
-  const address = [a.address, a.new_commune_name ?? a.commune_name ?? a.commnue_name, a.district_name, a.new_province_name ?? a.province_name]
+  // The form already ends the typed address with the province ("…, Thành phố Hà Nội"): say it once.
+  const province = String(a.new_province_name ?? a.province_name ?? "").trim()
+  const typed = String(a.address ?? "").split(",").map((x) => x.trim())
+    .filter((x) => x && x.replace(/^(thành phố|tỉnh|tp\.?)\s+/i, "").toLowerCase() !== province.toLowerCase()).join(", ")
+  const address = [typed, a.new_commune_name ?? a.commune_name ?? a.commnue_name, a.district_name, province]
     .map((x) => String(x ?? "").trim()).filter(Boolean).join(", ")
   return {
     loai_cuoc_goi: "Xác nhận đơn",
@@ -149,30 +153,36 @@ export function orderContext(o: any, attempt: number, readAddress: string | null
 
 const money = (n: number) => (n % 1000 ? vnd(n) : `${n / 1000} nghìn đồng`)
 
+/** Firetell's limit for greeting_message. */
+const GREETING_MAX = 250
+
 /**
- * Said as soon as the customer picks up: the whole order and one question, so nobody waits.
- * No "có phải số của …" first (shop decision 16/12). Max 500 characters on Firetell.
+ * Said as soon as the customer picks up: product, total, address and one question, so nobody
+ * waits. No "có phải số của …" first (shop decision 16/12). What does not fit is left out and
+ * the agent reads it next (see "Các bước" in its instructions).
  */
 export function greeting(ctx: any): string {
   const d = ctx.don_hang
-  const head = `Dạ em chào anh chị, em gọi từ Gia Dụng Phan Việt. Anh chị ${ctx.lan_goi_thu > 1 ? "có" : "vừa"} đặt ${d.san_pham}${d.qua_tang_kem ? `, tặng kèm ${d.qua_tang_kem}` : ""}, tổng thu ${d.tien_doc}`
-  const full = d.dia_chi_con_thieu === "không thiếu"
-    ? `${head}, giao về ${d.dia_chi_hien_co}. Em gửi đơn này cho mình nhé ạ?`
+  const hi = "Dạ em chào anh chị, em gọi từ Gia Dụng Phan Việt. "
+  const order = `Mình ${ctx.lan_goi_thu > 1 ? "có" : "vừa"} đặt ${d.san_pham}, tổng thu ${d.tien_doc}`
+  const ask = d.dia_chi_con_thieu === "không thiếu"
+    ? `, giao về ${d.dia_chi_hien_co}. Em gửi đơn này cho mình nhé ạ?`
     : d.dia_chi_hien_co === "Chưa có"
-      ? `${head}. Anh chị cho em xin địa chỉ nhận hàng ạ?`
-      : `${head}. Địa chỉ mình ghi là ${d.dia_chi_hien_co}, còn thiếu ${d.dia_chi_con_thieu}, anh chị cho em xin thêm ạ?`
-  return full.length <= 500 ? full : "Dạ em chào anh chị, em gọi từ Gia Dụng Phan Việt về đơn hàng anh chị vừa đặt. Em xin đọc lại đơn để mình xác nhận nhé ạ?"
+      ? ". Anh chị cho em xin địa chỉ nhận hàng ạ?"
+      : `. Địa chỉ mình ghi là ${d.dia_chi_hien_co}, còn thiếu ${d.dia_chi_con_thieu}, anh chị cho em xin thêm ạ?`
+  const options = [hi + order + ask, hi + order + ". Thông tin vậy đúng chưa ạ?", hi + "Em xác nhận đơn hàng mình vừa đặt ạ."]
+  return options.map((s) => s.replace(/[\r\n{}]+/g, " ")).find((s) => s.length <= GREETING_MAX)!
 }
 
 /** The order as the block that replaces {{DON_HANG}} in the agent's instructions. */
-export function orderBlock(ctx: any): string {
+export function orderBlock(ctx: any, greeted = false): string {
   const d = ctx.don_hang
   // Customer text goes into the instructions: keep it on one line so it cannot pose as a new section.
   const line = (s: unknown) => String(s ?? "").replace(/[\r\n#{}]+/g, " ").trim().slice(0, 500)
   return [
     `- Loại cuộc gọi: ${line(ctx.loai_cuoc_goi)} (lần gọi thứ ${ctx.lan_goi_thu})`,
     `- Mục tiêu: ${line(ctx.muc_tieu)}`,
-    `- Câu mở đầu bạn đã nói khi khách nhấc máy: "${line(greeting(ctx))}"`,
+    `- Câu mở đầu (${greeted ? "khách đã nghe khi nhấc máy, không nói lại" : "nói NGAY khi nối máy, đúng nguyên văn"}): "${line(greeting(ctx))}"`,
     `- Người nhận: ${line(d.ten_nguoi_nhan)}`,
     `- Sản phẩm: ${line(d.san_pham)}`,
     ...(d.qua_tang_kem ? [`- Quà tặng kèm: ${line(d.qua_tang_kem)}`] : []),
