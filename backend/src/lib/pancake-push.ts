@@ -42,7 +42,8 @@ export type KetQuaDay = { ok: boolean; pancakeOrderId?: string; hetHang?: boolea
 
 /**
  * Đơn phanviet.vn không gắn sale (user chốt 16/12/2026). POS tự gắn một sale ngay lúc tạo đơn và
- * không có tham số để tắt, nên gỡ lại sau vài giây; gỡ rồi POS không gắn lại (đã thử trên đơn TEST).
+ * không có tham số để tắt, nên gỡ lại sau vài giây. POS còn tự gắn lại vài phút sau (#102648,
+ * #102650) → webhook gọi goSaleTuGan mỗi lần đó.
  */
 async function boGanSale(pancakeOrderId: string): Promise<void> {
   await new Promise((r) => setTimeout(r, 3000))
@@ -51,6 +52,22 @@ async function boGanSale(pancakeOrderId: string): Promise<void> {
   } catch (e: any) {
     console.warn(`[Pancake] Chưa gỡ được sale của đơn #${pancakeOrderId}: ${e.message}`)
   }
+}
+
+/** POS tự gắn (lịch sử không có người sửa) thì gỡ; người gắn tay thì để nguyên. Quá 10 lần thì thôi, tránh giằng co. */
+export function saleDoPosTuGan(raw: any): boolean {
+  if (raw?.status !== 0 || !raw.assigning_seller_id) return false
+  const doi = ((raw.histories ?? []) as any[]).filter((h) => h.assigning_seller_id)
+    .sort((a, b) => String(a.updated_at).localeCompare(String(b.updated_at)))
+  const tuGan = doi.filter((h) => h.assigning_seller_id.new && !h.editor_id)
+  const cuoi = doi[doi.length - 1]
+  return !!cuoi?.assigning_seller_id.new && !cuoi.editor_id && tuGan.length <= 10
+}
+
+export async function goSaleTuGan(raw: any): Promise<boolean> {
+  if (!saleDoPosTuGan(raw)) return false
+  await pos('PUT', `/orders/${raw.system_id ?? raw.id}`, { assigning_seller_id: null })
+  return true
 }
 
 /** Đẩy đơn + ghi kết quả vào metadata + nhắn Telegram nếu lỗi. Không bao giờ throw. */

@@ -245,7 +245,7 @@ async function dialPlanned(plan: any): Promise<void> {
     const address = missingAddress(o).length
       ? await addressFromText(o.shipping_address?.address, o.shipping_address?.province_name).catch(() => null)
       : null
-    const r = await dial({ order_id: id, phone: String(o.bill_phone_number), attempt: plan.attempt, context: orderContext(o, plan.attempt, address?.text), address })
+    const r = await dial({ order_id: id, phone: String(o.bill_phone_number), attempt: plan.attempt, context: orderContext(o, plan.attempt, address), address: address?.detail ? address : null })
     if (!r) await setStep(id, { status: "cho", dueAt: Date.now() + 5 * MIN }) // the line is busy
   } catch (e: any) {
     console.error(`[voice] #${id}:`, e.message)

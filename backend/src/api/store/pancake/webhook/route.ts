@@ -5,6 +5,7 @@ import { PANCAKE_WEBHOOK_SECRET, getPancakeShopsForMarket } from "../../../../li
 import { mapPancakeOrder, statusLabel } from "../../../../modules/pancake-sync/service"
 import { extractNotesForOrder, extractTags } from "../../../../modules/pancake-sync/extractors"
 import { onPosOrder } from "../../../../lib/voice-calls"
+import { goSaleTuGan } from "../../../../lib/pancake-push"
 import { sendPurchaseEvent } from "../../../../lib/fb-capi"
 import { isDigitalFlag, sendDigitalDeliveryIfNeeded } from "../../../../lib/digital-delivery"
 import { fixMarketerFromUtm } from "../../../../lib/pancake"
@@ -189,6 +190,9 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
               .then(() => untagCompletedDraft(rawOrder))
               .then((msg) => { if (msg) console.log(`[Pancake Webhook] Đơn nháp #${pancakeOrderId}: ${msg}`) })
               .catch((e: any) => console.warn(`[Pancake Webhook] Gỡ tag nháp #${pancakeOrderId} lỗi:`, e.message))
+              .then(() => (mapped as any).source === "medusa" ? goSaleTuGan(rawOrder) : false)
+              .then((go) => { if (go) console.log(`[Pancake Webhook] Gỡ sale POS tự gắn ở đơn web #${pancakeOrderId}`) })
+              .catch((e: any) => console.warn(`[Pancake Webhook] Gỡ sale #${pancakeOrderId} lỗi:`, e.message))
           }
         } else {
           // Fallback: upsert minimal from webhook body

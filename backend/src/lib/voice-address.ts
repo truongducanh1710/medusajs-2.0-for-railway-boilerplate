@@ -130,7 +130,9 @@ const words = (s: string) => fold(s).replace(/[^a-z0-9/]+/g, " ").trim()
 /**
  * Finds the commune inside a typed address, so the AI can read the full address once instead of
  * looking it up during the call. Only a single clear match counts: the commune named with its unit
- * ("phường X", "P. X"), or next to its district. The customer still hears it and confirms.
+ * ("phường X", "P. X"), next to its district, or standing alone before the province ("nghĩa tân hà
+ * nội"). `detail` is empty when no house number or street was typed. The customer still hears the
+ * whole address and confirms it.
  */
 export async function addressFromText(typed: string, provinceName?: string | null): Promise<{ codes: AddressCodes; detail: string; text: string } | null> {
   const clean = String(typed ?? "").normalize("NFC").replace(/,?\s*Việt Nam\.?/gi, "").replace(/\s+/g, " ").trim()
@@ -188,11 +190,33 @@ export async function addressFromText(typed: string, provinceName?: string | nul
     return found
   }
 
+  // Nothing named with a unit or a district: the last part before the province may be a bare commune
+  // name. "12, Trần Phú" is a street though, so a lone house number before it does not count.
+  if (!hits.length) {
+    // Cut every province name off the end: the form adds one after what the customer typed.
+    const provinces = [...new Set([oldP, newP].flatMap((p) => (p ? [nameKey(p.name)] : [])).concat(Object.keys(PROVINCE_SHORT)))]
+    const tail = new RegExp(`(^|[^a-z0-9/])((thanh pho|tinh|tp) +)?(${provinces.map((p) => words(p).replace(/ /g, " +")).join("|")}) *$`)
+    let end = flat.length
+    for (let m = tail.exec(flat); m; m = tail.exec(flat.slice(0, end))) end = m.index
+    const head = [...clean].slice(0, end).join("").replace(/[\s,.;-]+$/, "")
+    const start = Math.max(head.lastIndexOf(","), head.lastIndexOf("-"), head.lastIndexOf(".")) + 1
+    const part = head.slice(start).trim(), before = words(head.slice(0, start))
+    if (/^[^\d]+$/.test(part) && words(part).includes(" ") && !/^\S*\d\S*$/.test(before)) {
+      const i = head.indexOf(part, start)
+      const now = newP ? pick(await geo(`/communes?province_id=${newP.id}`), part) : []
+      if (newP && now.length === 1) hits.push({ i, unit: false, codes: { province_id: newP.id, district_id: null, commune_id: now[0].id, render_type: "new" }, names: [now[0].name, newP.name] })
+      else if (oldP) {
+        const districts = await geo(`/districts?province_id=${oldP.id}`)
+        const lists = await Promise.all(districts.map((d) => geo(`/communes?district_id=${d.id}`)))
+        districts.forEach((d, n) => pick(lists[n], part).forEach((c) => hits.push({ i, unit: false, codes: { province_id: oldP.id, district_id: d.id, commune_id: c.id, render_type: "old" }, names: [c.name, d.name, oldP.name] })))
+      }
+    }
+  }
+
   const strong = hits.filter((h) => h.unit)
   const pool = strong.length ? strong : hits
   if (pool.length !== 1) return null
   const h = pool[0]
   const detail = [...clean].slice(0, h.i).join("").replace(/[\s,.;-]*(phường|phuong|xã|xa|thị trấn|thi tran|tt|p|x)?[\s,.;-]*$/i, "").trim()
-  if (detail.length < 2) return null
-  return { codes: h.codes, detail, text: [detail, ...h.names].join(", ") }
+  return { codes: h.codes, detail, text: [detail, ...h.names].filter(Boolean).join(", ") }
 }

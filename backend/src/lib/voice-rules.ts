@@ -109,9 +109,10 @@ const nameCase = (s: string) => s.toLowerCase().replace(/(^|\s)(\S)/g, (_m, a, b
 
 /**
  * What the agent is told about this call — everything it may say comes from here.
- * `readAddress` = the full address worked out from what the customer typed, when that succeeded.
+ * `readAddress` = the address worked out from what the customer typed, when that succeeded (without a
+ * house number its `detail` is empty and the agent asks for it).
  */
-export function orderContext(o: any, attempt: number, readAddress: string | null = null) {
+export function orderContext(o: any, attempt: number, readAddress: { text: string; detail: string } | null = null) {
   const items = (o.items ?? []) as any[]
   // Combos are split into several lines of the same product to keep prices whole — say the total.
   const say = (list: any[]) => {
@@ -124,7 +125,7 @@ export function orderContext(o: any, attempt: number, readAddress: string | null
   }
   const paid = items.filter((i) => Number(i.variation_info?.retail_price) > 0)
   const gifts = items.filter((i) => !(Number(i.variation_info?.retail_price) > 0))
-  const missing = readAddress ? [] : missingAddress(o)
+  const missing = readAddress ? (readAddress.detail ? [] : ["số nhà hoặc thôn xóm"]) : missingAddress(o)
   const who = nameCase(String(o.bill_full_name ?? "").trim())
   const a = o.shipping_address ?? {}
   // The form already ends the typed address with the province ("…, Thành phố Hà Nội"): say it once.
@@ -143,7 +144,7 @@ export function orderContext(o: any, attempt: number, readAddress: string | null
       ...(gifts.length && paid.length ? { qua_tang_kem: say(gifts) } : {}),
       tong_tien_thu: `${vnd(Number(o.cod))}${Number(o.shipping_fee) > 0 && !o.is_free_shipping ? `, trong đó phí giao ${vnd(Number(o.shipping_fee))}` : ", đã gồm phí giao"}`,
       tien_doc: money(Number(o.cod)),
-      dia_chi_hien_co: readAddress ?? (address || "Chưa có"),
+      dia_chi_hien_co: readAddress?.text ?? (address || "Chưa có"),
       dia_chi_con_thieu: missing.join(", ") || "không thiếu",
     },
     duoc_noi: "Được mở hàng kiểm tra trước khi trả tiền.",
