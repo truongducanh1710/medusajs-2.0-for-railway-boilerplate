@@ -1,33 +1,30 @@
 // constants.ts pulls in env assertions that jest cannot resolve; these rules need none of it.
 jest.mock("../constants", () => ({}))
 
-import { aiState, buildNote, finalOutcome, notForAi, orderContext, parseVnTime, refuseOutcome, type PastCall } from "../voice-rules"
+import { nextStep, buildNote, finalOutcome, notForAi, orderContext, parseVnTime, refuseOutcome, type PastCall } from "../voice-rules"
 import { parseCallbackAt } from "../sale-queue"
 
 const at = (s: string) => Date.parse(`${s}:00+07:00`)
 const created = at("2026-12-16T09:00")
 const call = (outcome: string | null, ended: string, extra: Partial<PastCall> = {}): PastCall => ({ status: outcome ? "xong" : "loi", outcome, endedAt: at(ended), callbackAt: null, ...extra })
-const st = (calls: PastCall[], now: string, human: number | null = null) => aiState({ createdAt: created, humanTouchedAt: human, calls, now: at(now) })
+const st = (calls: PastCall[], now: string) => nextStep({ createdAt: created, calls, now: at(now) })
 
-describe("aiState", () => {
-  it("follows the sale cadence, then hands over", () => {
-    expect(st([], "2026-12-16T09:00")).toEqual({ state: "scheduled", attempt: 1, dueAt: created })
-    expect(aiState({ createdAt: at("2026-12-16T23:30"), humanTouchedAt: null, calls: [], now: at("2026-12-16T23:31") })).toMatchObject({ dueAt: at("2026-12-16T23:30") })
-    expect(st([call("knm", "2026-12-16T09:20")], "2026-12-16T10:00")).toMatchObject({ attempt: 2, dueAt: at("2026-12-16T11:20") })
-    expect(st([call("knm", "2026-12-16T09:20"), call("may_ban", "2026-12-16T18:00")], "2026-12-16T19:00")).toMatchObject({ attempt: 3, dueAt: at("2026-12-16T22:00") })
-    expect(st([call("knm", "2026-12-16T09:20"), call("knm", "2026-12-16T11:20"), call("knm", "2026-12-16T15:20")], "2026-12-16T16:00")).toMatchObject({ state: "handoff" })
+describe("nextStep", () => {
+  it("calls at once, then +2h, +4h at any hour, then hands over", () => {
+    expect(st([], "2026-12-16T09:00")).toEqual({ state: "scheduled", attempt: 1, dueAt: created, reason: "Đơn mới" })
+    expect(st([call("knm", "2026-12-16T09:20")], "2026-12-16T10:00")).toMatchObject({ attempt: 2, dueAt: at("2026-12-16T11:20"), reason: "Không nghe máy" })
+    expect(st([call("knm", "2026-12-16T09:20"), call("may_ban", "2026-12-16T21:00")], "2026-12-16T21:01")).toMatchObject({ attempt: 3, dueAt: at("2026-12-17T01:00"), reason: "Máy bận" })
+    expect(st([call("knm", "2026-12-16T09:20"), call("knm", "2026-12-16T11:20"), call("knm", "2026-12-16T15:20")], "2026-12-16T16:00")).toEqual({ state: "handoff", label: "Không nghe máy 3 lần" })
   })
-  it("leaves the order alone once a person touched it, the AI finished, or a call is running", () => {
-    expect(st([], "2026-12-16T09:20", at("2026-12-16T09:10")).state).toBe("none")
-    expect(st([call("dong_y", "2026-12-16T09:20")], "2026-12-16T12:00")).toMatchObject({ state: "handoff", label: "Khách đồng ý nhận" })
-    expect(st([call(null, "2026-12-16T09:20", { status: "dang_goi" })], "2026-12-16T09:21").state).toBe("calling")
-    expect(st([], "2026-12-20T09:00").state).toBe("none")
+  it("hands over on any final answer and on old orders", () => {
+    expect(st([call("dong_y", "2026-12-16T09:20")], "2026-12-16T12:00")).toEqual({ state: "handoff", label: "Khách đồng ý nhận" })
+    expect(st([], "2026-12-20T09:00").state).toBe("handoff")
   })
   it("keeps a promised time and backs off after errors", () => {
     const hen = call("hen", "2026-12-16T09:20", { callbackAt: at("2026-12-16T14:00") })
-    expect(st([hen], "2026-12-16T10:00")).toMatchObject({ dueAt: at("2026-12-16T14:00") })
-    expect(st([call(null, "2026-12-16T09:20")], "2026-12-16T09:21")).toMatchObject({ attempt: 1, dueAt: at("2026-12-16T09:25") })
-    expect(st([call(null, "2026-12-16T09:20"), call(null, "2026-12-16T09:25")], "2026-12-16T09:30").state).toBe("none")
+    expect(st([hen], "2026-12-16T10:00")).toMatchObject({ dueAt: at("2026-12-16T14:00"), reason: "Khách hẹn" })
+    expect(st([call(null, "2026-12-16T09:20")], "2026-12-16T09:21")).toMatchObject({ attempt: 1, dueAt: at("2026-12-16T09:25"), reason: "Gọi lỗi, thử lại" })
+    expect(st([call(null, "2026-12-16T09:20"), call(null, "2026-12-16T09:25")], "2026-12-16T09:30").state).toBe("handoff")
   })
 })
 

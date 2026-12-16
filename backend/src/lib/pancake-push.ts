@@ -2,6 +2,7 @@ import { Modules } from '@medusajs/framework/utils'
 import { pushOrderToPancake } from './pancake'
 import { notifyTelegramByEmail } from './notify'
 import { recoverUtmFromFbclid } from './fbclid-attribution'
+import { pos } from './sale-queue'
 
 // Đẩy đơn web sang Pancake và GHI LẠI kết quả vào chính đơn đó.
 //
@@ -39,6 +40,19 @@ export async function loadOrderForPancake(container: any, orderId: string) {
 
 export type KetQuaDay = { ok: boolean; pancakeOrderId?: string; hetHang?: boolean; loi?: string }
 
+/**
+ * Đơn phanviet.vn không gắn sale (user chốt 16/12/2026). POS tự gắn một sale ngay lúc tạo đơn và
+ * không có tham số để tắt, nên gỡ lại sau vài giây; gỡ rồi POS không gắn lại (đã thử trên đơn TEST).
+ */
+async function boGanSale(pancakeOrderId: string): Promise<void> {
+  await new Promise((r) => setTimeout(r, 3000))
+  try {
+    await pos('PUT', `/orders/${pancakeOrderId}`, { assigning_seller_id: null })
+  } catch (e: any) {
+    console.warn(`[Pancake] Chưa gỡ được sale của đơn #${pancakeOrderId}: ${e.message}`)
+  }
+}
+
 /** Đẩy đơn + ghi kết quả vào metadata + nhắn Telegram nếu lỗi. Không bao giờ throw. */
 export async function pushAndRecord(container: any, order: any, shippingAddress: any): Promise<KetQuaDay> {
   const orderModuleService: any = container.resolve(Modules.ORDER)
@@ -71,6 +85,7 @@ export async function pushAndRecord(container: any, order: any, shippingAddress:
       ...(result?._het_hang ? { pancake_het_hang: true } : {}),
     })
     console.info(`[Pancake] Saved pancake_order_id=${id} to order ${order.id}${result?._het_hang ? ' (hết hàng)' : ''}`)
+    void boGanSale(String(id))
     return { ok: true, pancakeOrderId: String(id), hetHang: !!result?._het_hang }
   } catch (err: any) {
     const loi = String(err?.message || err).slice(0, 500)

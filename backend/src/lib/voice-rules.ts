@@ -32,39 +32,38 @@ const RETRY_AFTER = [2 * 60 * MIN, 4 * 60 * MIN]
 const MAX_WITH_CALLBACK = 5
 const MAX_ERRORS = 2
 const MAX_AGE = 3 * DAY
-/** A due AI call this late means something is broken: the sale queue takes the order back. */
+/** A due AI call this late means something is broken: the sale queue shows the order as usual again. */
 export const LATE = 30 * MIN
+/** Past this the planned moment is gone (server down, AI switched off): hand over instead of dialing. */
+export const TOO_LATE = 2 * 60 * MIN
 
 export type PastCall = { status: string; outcome: string | null; endedAt: number; callbackAt: number | null }
-export type AiState =
-  | { state: "calling" }
-  | { state: "scheduled"; dueAt: number; attempt: number }
-  | { state: "handoff"; label: string; since: number }
-  | { state: "none"; why: string }
+export type NextStep =
+  | { state: "scheduled"; dueAt: number; attempt: number; reason: string }
+  | { state: "handoff"; label: string }
 
-/**
- * Who owns an unconfirmed web order right now. `humanTouched` = a note or a phone call by a
- * person: from then on the order is theirs and the AI never calls it.
- */
-export function aiState(o: { createdAt: number; humanTouchedAt: number | null; calls: PastCall[]; now: number }): AiState {
-  if (o.calls.some((c) => c.status !== "xong" && c.status !== "loi")) return { state: "calling" }
+/** What happens to an order after its AI calls so far: one more call at a given time, or the sale. */
+export function nextStep(o: { createdAt: number; calls: PastCall[]; now: number }): NextStep {
   const done = o.calls.filter((c) => c.status === "xong").sort((a, b) => a.endedAt - b.endedAt)
   const last = done[done.length - 1]
-  if (o.humanTouchedAt) return { state: "none", why: "sale đã xử lý" }
   if (last && !RETRY.has(last.outcome ?? "")) {
-    return { state: "handoff", label: OUTCOMES[last.outcome as Outcome] ?? OUTCOMES.khong_ro, since: last.endedAt }
+    return { state: "handoff", label: OUTCOMES[last.outcome as Outcome] ?? OUTCOMES.khong_ro }
   }
   const errors = o.calls.filter((c) => c.status === "loi")
-  if (errors.length >= MAX_ERRORS) return { state: "none", why: "gọi lỗi" }
-  if (o.now - o.createdAt > MAX_AGE) return { state: "none", why: "đơn quá 3 ngày" }
+  if (errors.length >= MAX_ERRORS) return { state: "handoff", label: "Gọi lỗi 2 lần" }
+  if (o.now - o.createdAt > MAX_AGE) return { state: "handoff", label: "Đơn quá 3 ngày" }
   const limit = last?.outcome === "hen" ? MAX_WITH_CALLBACK : MAX_AI_CALLS
-  if (done.length >= limit) return { state: "handoff", label: `Không nghe máy ${done.length} lần`, since: last!.endedAt }
+  if (done.length >= limit) return { state: "handoff", label: `Không nghe máy ${done.length} lần` }
   const base = !last ? o.createdAt
     : last.callbackAt && last.callbackAt > last.endedAt ? last.callbackAt
     : last.endedAt + RETRY_AFTER[Math.min(done.length, RETRY_AFTER.length) - 1]
   const lastError = Math.max(0, ...errors.map((c) => c.endedAt))
   const dueAt = Math.max(base, lastError ? lastError + 5 * MIN : 0)
-  return { state: "scheduled", dueAt, attempt: done.length + 1 }
+  const reason = lastError > (last?.endedAt ?? 0) ? "Gọi lỗi, thử lại"
+    : !last ? "Đơn mới"
+    : last.outcome === "hen" ? "Khách hẹn"
+    : last.outcome === "may_ban" ? "Máy bận" : "Không nghe máy"
+  return { state: "scheduled", dueAt, attempt: done.length + 1, reason }
 }
 
 /** "2026-12-17T14:00" in Vietnam time → ms. Null when unusable (past or > 7 days). */
@@ -140,6 +139,10 @@ export function orderContext(o: any, attempt: number) {
     loai_cuoc_goi: "Xác nhận đơn",
     muc_tieu: "Xác nhận khách có nhận đơn không, kiểm tra sản phẩm, số tiền, và có đủ địa chỉ giao hàng.",
     lan_goi_thu: attempt,
+    // Given word for word: left to itself the agent guessed "anh" from the name (test call 16/12).
+    cau_noi_tiep_theo: String(o.bill_full_name ?? "").trim()
+      ? `Dạ có phải em đang gọi cho ${String(o.bill_full_name).trim()} không ạ?`
+      : "Dạ có phải mình vừa đặt hàng trên web Phan Việt không ạ?",
     don_hang: {
       ten_nguoi_nhan: String(o.bill_full_name ?? "").trim() || "chưa rõ",
       san_pham: say(paid) || say(items),

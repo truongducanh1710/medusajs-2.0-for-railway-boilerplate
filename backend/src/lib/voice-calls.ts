@@ -1,10 +1,17 @@
 // AI confirmation calls for phanviet.vn orders: the web decides who/when, Firetell only dials.
-//   tick (every minute) → finalize ended calls → dial due orders
-// Off unless VOICE_CALL_MODE=live. One row in voice_call per dial; one POS note per call.
+//
+// Event driven, no polling:
+//   POS webhook (new order)        → a row in voice_schedule, due now → runDue()
+//   Firetell webhook (call.ended)  → closeCall(): POS note + next step in voice_schedule → runDue()
+//   later calls (+2h, +4h, hẹn)    → ONE timer, set for the earliest due row
+// The 15-minute job only covers a lost webhook or a restart. Medusa runs its jobs one after
+// another, so a per-minute job was 88s late at the median (16/12/2026).
+//
+// voice_schedule = one row per order, what happens next. voice_call = one row per dial.
 import { timingSafeEqual } from "crypto"
 import { getPool } from "./db"
 import { pos, phoneKey, SALE_ROSTER } from "./sale-queue"
-import { aiState, buildNote, finalOutcome, handsOff, notForAi, orderContext, NOTE_PREFIX, LATE, type AiState, type PastCall } from "./voice-rules"
+import { buildNote, finalOutcome, fmtVnTime, notForAi, nextStep, orderContext, LATE, NOTE_PREFIX, TOO_LATE, type PastCall } from "./voice-rules"
 
 const MIN = 60_000
 const FIRETELL = process.env.FIRETELL_API_BASE || "https://phanviet2.firetell.vn/api/v1"
@@ -13,7 +20,11 @@ const FROM = process.env.VOICE_FROM_NUMBER || "6901110000"
 const MAX_LINES = Number(process.env.VOICE_MAX_LINES) || 1
 const MAX_SECONDS = 240
 
-export const voiceLive = () => process.env.VOICE_CALL_MODE === "live" && !!process.env.FIRETELL_API_KEY && !!process.env.VOICE_TOOL_SECRET
+type Refresh = (orderId: string) => Promise<unknown>
+/** Re-reads an order from POS into our DB, so the sale queue shows the AI's note at once. */
+export const refreshWith = (scope: any): Refresh => (id) => scope.resolve("pancakeSyncModule").refreshOrderFromPos(id)
+
+export const keysReady = () => !!process.env.FIRETELL_API_KEY && !!process.env.VOICE_TOOL_SECRET
 
 export function secretOk(given: unknown): boolean {
   const want = process.env.VOICE_TOOL_SECRET
@@ -49,8 +60,44 @@ export function ensureTable() {
     CREATE UNIQUE INDEX IF NOT EXISTS voice_call_open_phone ON voice_call (phone_key) WHERE status IN ('dang_goi', 'ghi');
     CREATE INDEX IF NOT EXISTS voice_call_order ON voice_call (order_id);
     CREATE INDEX IF NOT EXISTS voice_call_call_id ON voice_call (call_id);
+    CREATE TABLE IF NOT EXISTS voice_schedule (
+      order_id TEXT PRIMARY KEY,
+      order_created_at TIMESTAMPTZ NOT NULL,
+      status TEXT NOT NULL DEFAULT 'cho',
+      due_at TIMESTAMPTZ NOT NULL,
+      attempt INT NOT NULL DEFAULT 1,
+      reason TEXT NOT NULL DEFAULT 'Đơn mới',
+      why TEXT,
+      manual BOOLEAN NOT NULL DEFAULT false,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS voice_schedule_due ON voice_schedule (due_at) WHERE status = 'cho';
+    CREATE TABLE IF NOT EXISTS voice_setting (
+      id INT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      live BOOLEAN NOT NULL DEFAULT false,
+      live_since TIMESTAMPTZ,
+      updated_by TEXT
+    );
+    INSERT INTO voice_setting (id) VALUES (1) ON CONFLICT DO NOTHING;
   `).catch((e) => { ready = null; throw e })
   return ready
+}
+
+/** The on/off switch lives in the DB so the shop can flip it from the page. Null = off. */
+export async function liveSince(): Promise<Date | null> {
+  if (!keysReady()) return null
+  await ensureTable()
+  const { rows } = await getPool().query(`SELECT live, live_since FROM voice_setting WHERE id = 1`)
+  return rows[0]?.live ? new Date(rows[0].live_since) : null
+}
+
+/** Only orders created after switching on are called: turning it on never dials a backlog. */
+export async function setLive(live: boolean, by: string): Promise<void> {
+  await ensureTable()
+  await getPool().query(
+    `UPDATE voice_setting SET live_since = CASE WHEN $1 AND NOT live THEN now() ELSE live_since END, live = $1, updated_by = $2 WHERE id = 1`, [live, by])
+  console.log(`[voice] ${live ? "BẬT" : "TẮT"} bởi ${by}`)
+  await runDue()
 }
 
 async function firetell(method: string, path: string, body?: any): Promise<any> {
@@ -65,109 +112,160 @@ async function firetell(method: string, path: string, body?: any): Promise<any> 
   return JSON.parse(t)
 }
 
-/** phanviet.vn orders = Medusa orders that carry the id POS gave them. */
-async function webOrderIds(ids: string[]): Promise<Set<string>> {
-  const { rows } = await getPool().query(
-    `SELECT metadata->>'pancake_order_id' AS id FROM "order"
-      WHERE deleted_at IS NULL AND created_at > now() - interval '15 days'
-        AND metadata->>'pancake_order_id' IS NOT NULL
-        AND metadata->>'pancake_order_id' = ANY($1)`, [ids])
-  return new Set(rows.map((r: any) => r.id))
+// ---- Planning ----
+
+/** Put new phanviet.vn orders on the schedule (source 'medusa' = placed on our site). */
+async function planNew(since: Date, orderId: string | null): Promise<number> {
+  const { rowCount } = await getPool().query(
+    `INSERT INTO voice_schedule (order_id, order_created_at, due_at)
+     SELECT id, pancake_created_at, pancake_created_at FROM pancake_order
+      WHERE market = 'VN' AND deleted_at IS NULL AND status = 0 AND source = 'medusa'
+        AND pancake_created_at >= $1 AND ($2::text IS NULL OR id = $2)
+     ON CONFLICT (order_id) DO NOTHING`, [since, orderId])
+  return rowCount ?? 0
 }
 
-async function pastCalls(ids: string[]): Promise<Map<string, PastCall[]>> {
-  const { rows } = await getPool().query(
-    `SELECT order_id, status, outcome, callback_at, COALESCE(ended_at, created_at) AS ended_at
-       FROM voice_call WHERE NOT test AND order_id = ANY($1)`, [ids])
-  const out = new Map<string, PastCall[]>()
-  for (const r of rows) {
-    const list = out.get(r.order_id) ?? []
-    list.push({ status: r.status, outcome: r.outcome, endedAt: +new Date(r.ended_at), callbackAt: r.callback_at ? +new Date(r.callback_at) : null })
-    out.set(r.order_id, list)
-  }
-  return out
-}
-
-const isAiNote = (m: unknown) => String(m ?? "").startsWith(NOTE_PREFIX)
-
-/**
- * For the sale queue: which open orders the AI is handling or has just handed over.
- * Empty while the switch is off or when anything fails, so the sale queue is then unchanged.
- */
-export async function aiStatesForQueue(orders: { id: string; createdAt: number; humanTouchedAt: number | null }[], now: number): Promise<Map<string, AiState>> {
-  const out = new Map<string, AiState>()
-  if (!voiceLive() || !orders.length) return out
+/** Called by the POS webhook after the order is stored. Never throws. */
+export async function onPosOrder(orderId: string, status: number): Promise<void> {
   try {
-    await ensureTable()
-    const web = await webOrderIds(orders.map((o) => o.id))
-    const calls = await pastCalls([...web])
-    const { rows } = await getPool().query(`SELECT id, raw FROM pancake_order WHERE id = ANY($1)`, [[...web]])
-    const refused = new Set(rows.filter((r: any) => notForAi(r.raw)).map((r: any) => r.id))
-    for (const o of orders) {
-      if (!web.has(o.id)) continue
-      const s = aiState({ ...o, calls: calls.get(o.id) ?? [], now })
-      // Not callable by the AI, or so late that the dispatcher must be down: the sale keeps it.
-      if (s.state === "none" || (s.state === "scheduled" && (refused.has(o.id) || s.dueAt < now - LATE))) continue
-      out.set(o.id, s)
+    const since = await liveSince()
+    if (!since) return
+    if (status === 0) {
+      if (await planNew(since, orderId)) return await runDue()
+    } else {
+      await getPool().query(`UPDATE voice_schedule SET status = 'xong', why = 'Đơn đã rời trạng thái Mới', updated_at = now() WHERE order_id = $1 AND status = 'cho'`, [orderId])
     }
+    if (!timer) await arm() // the first webhook after a restart puts the alarm back
   } catch (e: any) {
-    console.error("[voice] aiStatesForQueue:", e.message)
+    console.error(`[voice] onPosOrder #${orderId}:`, e.message)
   }
-  return out
+}
+
+async function setStep(orderId: string, s: { status: string; why?: string | null; dueAt?: number; attempt?: number; reason?: string }): Promise<void> {
+  await getPool().query(
+    `UPDATE voice_schedule SET status = $2, why = $3, due_at = COALESCE($4, due_at), attempt = COALESCE($5, attempt), reason = COALESCE($6, reason), manual = false, updated_at = now() WHERE order_id = $1`,
+    [orderId, s.status, s.why ?? null, s.dueAt ? new Date(s.dueAt) : null, s.attempt ?? null, s.reason ?? null])
+}
+
+/** After a call: work out the next step from all calls so far. Returns true when the sale takes over. */
+async function planNext(orderId: string): Promise<boolean> {
+  const { rows: [plan] } = await getPool().query(`SELECT order_created_at FROM voice_schedule WHERE order_id = $1`, [orderId])
+  const { rows } = await getPool().query(
+    `SELECT status, outcome, callback_at, COALESCE(ended_at, created_at) AS ended_at FROM voice_call WHERE NOT test AND order_id = $1`, [orderId])
+  const calls: PastCall[] = rows.map((r: any) => ({
+    // 'ghi' = this very call, being closed; it already has its outcome.
+    status: r.status === "ghi" ? (r.outcome ? "xong" : "loi") : r.status,
+    outcome: r.outcome, endedAt: +new Date(r.ended_at), callbackAt: r.callback_at ? +new Date(r.callback_at) : null,
+  }))
+  const s = nextStep({ createdAt: plan ? +new Date(plan.order_created_at) : Date.now(), calls, now: Date.now() })
+  if (s.state === "handoff") await setStep(orderId, { status: "chuyen_sale", why: s.label })
+  else await setStep(orderId, { status: "cho", dueAt: s.dueAt, attempt: s.attempt, reason: s.reason })
+  return s.state === "handoff"
+}
+
+// ---- The alarm ----
+
+let timer: NodeJS.Timeout | null = null
+
+/** Set the single timer for the earliest waiting call. With all lines busy, call.ended wakes us instead. */
+async function arm(): Promise<void> {
+  if (timer) clearTimeout(timer)
+  timer = null
+  if (!(await liveSince())) return
+  const { rows: [r] } = await getPool().query(
+    `SELECT (SELECT min(due_at) FROM voice_schedule WHERE status = 'cho') AS due, (SELECT count(*)::int FROM voice_call WHERE status = 'dang_goi') AS busy`)
+  if (!r.due || r.busy >= MAX_LINES) return
+  const at = Math.max(+new Date(r.due), await pausedUntil())
+  if (timer) clearTimeout(timer) // two arm() calls can overlap across the awaits above
+  timer = setTimeout(() => { timer = null; void runDue() }, Math.min(Math.max(at - Date.now(), 1000), 12 * 60 * MIN))
+}
+
+/** 3 failed dials in a row (no credit, trunk down…) → wait 30 minutes. */
+async function pausedUntil(): Promise<number> {
+  const { rows } = await getPool().query(`SELECT status, ended_at FROM voice_call WHERE status IN ('xong', 'loi') ORDER BY id DESC LIMIT 3`)
+  return rows.length === 3 && rows.every((r: any) => r.status === "loi") ? +new Date(rows[0].ended_at) + 30 * MIN : 0
 }
 
 /** A note on THIS order that the AI did not write means a person is already on it. */
 function hasHumanNote(o: any): boolean {
   let uuid: string | null = null
   try { uuid = new URL(o.order_link).searchParams.get("order_id") } catch {}
-  return (o.customer?.notes ?? []).some((n: any) => uuid && String(n.order_id) === uuid && !isAiNote(n.message))
+  return (o.customer?.notes ?? []).some((n: any) => uuid && String(n.order_id) === uuid && !String(n.message ?? "").startsWith(NOTE_PREFIX))
 }
 
-async function saleCalled(phone: string, since: number): Promise<boolean> {
+async function saleCalled(phone: string, since: Date): Promise<boolean> {
   const { rows } = await getPool().query(
     `SELECT 1 FROM ity_cdr_call WHERE deleted_at IS NULL AND direction = 'outgoing' AND extension = ANY($1) AND calldate >= $2
         AND RIGHT(regexp_replace(customer_phone, '[^0-9]', '', 'g'), 9) = $3 LIMIT 1`,
-    [SALE_ROSTER.map((s) => s.extension), new Date(since), phoneKey(phone)])
+    [SALE_ROSTER.map((s) => s.extension), since, phoneKey(phone)])
   return rows.length > 0
 }
 
-export type Candidate = { order_id: string; phone: string; attempt: number; dueAt: number; context: any }
-
-/** Orders the AI should dial now, plus why each other open web order is skipped (shown by the dry run). */
-export async function findDue(now = Date.now()): Promise<{ due: Candidate[]; skipped: { order_id: string; why: string }[] }> {
-  await ensureTable()
+/**
+ * POS flags an order as duplicate when the customer's own abandoned-checkout draft came in a minute
+ * before it (8 of 15 flagged web orders, Sep–Dec 2026). Only another real, live order counts.
+ */
+async function onlyDraftTwins(orderId: string, phone: string): Promise<boolean> {
   const { rows } = await getPool().query(
-    // From the web order itself: the POS copy in our DB can be 2 minutes late, and the first
-    // call should go out as soon as POS has given the order an id.
-    `SELECT o.metadata->>'pancake_order_id' AS id, o.created_at
-       FROM "order" o LEFT JOIN pancake_order po ON po.id = o.metadata->>'pancake_order_id'
-      WHERE o.deleted_at IS NULL AND o.created_at > now() - interval '4 days'
-        AND o.metadata->>'pancake_order_id' IS NOT NULL
-        AND (po.id IS NULL OR (po.status = 0 AND po.deleted_at IS NULL))`)
-  const calls = await pastCalls(rows.map((r: any) => r.id))
-  const due: Candidate[] = [], skipped: { order_id: string; why: string }[] = []
-  for (const r of rows) {
-    const createdAt = +new Date(r.created_at)
-    const past = calls.get(r.id) ?? []
-    const first = aiState({ createdAt, humanTouchedAt: null, calls: past, now })
-    if (first.state !== "scheduled") { skipped.push({ order_id: r.id, why: first.state === "none" ? first.why : first.state === "calling" ? "đang gọi" : `đã chuyển sale: ${first.label}` }); continue }
-    if (first.dueAt > now) { skipped.push({ order_id: r.id, why: `chưa tới giờ (${new Date(first.dueAt).toISOString()})` }); continue }
-    try {
-      // The DB can be minutes behind: decide on the live order.
-      const o = (await pos("GET", `/orders/${r.id}`))?.data
-      const why = notForAi(o)
-        ?? (hasHumanNote(o) || (await saleCalled(o.bill_phone_number, createdAt)) ? "sale đã xử lý" : null)
-      if (why) skipped.push({ order_id: r.id, why })
-      else due.push({ order_id: r.id, phone: String(o.bill_phone_number), attempt: first.attempt, dueAt: first.dueAt, context: orderContext(o, first.attempt) })
-    } catch (e: any) {
-      skipped.push({ order_id: r.id, why: `lỗi đọc POS: ${e.message}` })
-    }
-  }
-  due.sort((a, b) => a.dueAt - b.dueAt)
-  return { due, skipped }
+    `SELECT status, COALESCE(raw->>'note', '') LIKE '%[ĐƠN NHÁP%' AS draft FROM pancake_order
+      WHERE id <> $1 AND deleted_at IS NULL AND market = 'VN' AND pancake_created_at > now() - interval '7 days'
+        AND RIGHT(regexp_replace(customer_phone, '[^0-9]', '', 'g'), 9) = $2`, [orderId, phoneKey(phone)])
+  return rows.length > 0 && rows.every((r: any) => r.draft || r.status === 6 || r.status === 7)
 }
 
-/** Insert first (the unique index is the lock across instances), dial second. */
+/** Dial one claimed row. Every check uses the live POS order, not our copy. */
+async function dialPlanned(plan: any): Promise<void> {
+  const id = plan.order_id
+  if (!plan.manual && Date.now() - +new Date(plan.due_at) > TOO_LATE) return setStep(id, { status: "chuyen_sale", why: "Quá giờ gọi" })
+  let o: any
+  try {
+    o = (await pos("GET", `/orders/${id}`))?.data
+  } catch (e: any) {
+    console.warn(`[voice] #${id} chưa đọc được POS: ${e.message}`)
+    return setStep(id, { status: "cho", dueAt: Date.now() + 5 * MIN })
+  }
+  if (o?.duplicated_phone && (await onlyDraftTwins(id, o.bill_phone_number))) o.duplicated_phone = false
+  const why = notForAi(o)
+    ?? (!plan.manual && (hasHumanNote(o) || (await saleCalled(o.bill_phone_number, plan.order_created_at))) ? "sale đã xử lý" : null)
+  if (why) return setStep(id, { status: "bo_qua", why })
+  try {
+    const r = await dial({ order_id: id, phone: String(o.bill_phone_number), attempt: plan.attempt, context: orderContext(o, plan.attempt) })
+    if (!r) await setStep(id, { status: "cho", dueAt: Date.now() + 5 * MIN }) // this phone is on another call
+  } catch (e: any) {
+    console.error(`[voice] #${id}:`, e.message)
+    await planNext(id)
+  }
+}
+
+let running = false
+let again = false
+/** Dial everything that is due, then set the alarm for the next one. Safe to call from anywhere. */
+export async function runDue(): Promise<void> {
+  if (running) { again = true; return }
+  running = true
+  try {
+    do {
+      again = false
+      while ((await liveSince()) && Date.now() >= (await pausedUntil())) {
+        // Claiming inside one UPDATE keeps two instances from taking the same row.
+        const { rows: [plan] } = await getPool().query(
+          `UPDATE voice_schedule SET status = 'dang_goi', updated_at = now() WHERE order_id = (
+             SELECT order_id FROM voice_schedule WHERE status = 'cho' AND due_at <= now()
+                AND (SELECT count(*) FROM voice_call WHERE status = 'dang_goi') < $1
+              ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING *`, [MAX_LINES])
+        if (!plan) break
+        await dialPlanned(plan)
+      }
+    } while (again)
+  } catch (e: any) {
+    console.error("[voice] runDue:", e.message)
+  } finally {
+    running = false
+    await arm().catch((e) => console.error("[voice] arm:", e.message))
+  }
+}
+
+/** Insert first (the unique index is the lock), dial second. Null = that phone already has an open call. */
 export async function dial(c: { order_id: string; phone: string; attempt: number; context: any; test?: boolean }): Promise<{ id: number; call_id: string } | null> {
   await ensureTable()
   const pool = getPool()
@@ -206,6 +304,8 @@ export async function openCall(callId: string, ...numbers: unknown[]): Promise<a
   return rows[0] ?? null
 }
 
+// ---- After the call ----
+
 async function writeNote(orderId: string, message: string) {
   const o = (await pos("GET", `/orders/${orderId}`))?.data
   const customerId = o?.customer?.customer_id
@@ -213,58 +313,120 @@ async function writeNote(orderId: string, message: string) {
   await pos("POST", `/customers/${customerId}/create_note`, { message, order_id: Number(o.system_id ?? o.id) })
 }
 
-/** Close calls that ended on Firetell: settle the outcome and write the one POS note. */
-export async function finalizeEnded(refresh?: (orderId: string) => Promise<unknown>): Promise<number> {
+/** Settle one ended call: outcome, next step, the one POS note. A repeated webhook finds it claimed and does nothing. */
+async function closeCall(id: number, call: { status?: string; billsec?: number; hangup_cause?: string } | null, refresh?: Refresh): Promise<boolean> {
+  const pool = getPool()
+  const line = call ? finalOutcome(null, call).outcome : null
+  // COALESCE: what the agent reported wins over what the line says.
+  const { rows: [c] } = await pool.query(
+    `UPDATE voice_call SET status = 'ghi', outcome = COALESCE(outcome, $2), talk_sec = $3, ended_at = now() WHERE id = $1 AND status = 'dang_goi' RETURNING *`,
+    [id, line, Number(call?.billsec) || 0])
+  if (!c) return false
+  const status = c.outcome ? "xong" : "loi"
+  const handoff = c.test ? false : await planNext(c.order_id)
+  const note = c.outcome
+    ? buildNote({ outcome: c.outcome, callbackAt: c.callback_at ? +new Date(c.callback_at) : null, detail: c.detail, addressText: c.address_saved ? c.address?.text : null, handoff })
+    : null
+  let error: string | null = status === "loi" ? `Cuộc gọi lỗi: ${call?.status ?? "không thấy trong nhật ký"} ${call?.hangup_cause ?? ""}`.trim() : null
+  if (note && !c.test) {
+    try { await writeNote(c.order_id, note) } catch (e: any) { error = `Chưa ghi được note POS: ${e.message}`.slice(0, 300) }
+  }
+  await pool.query(`UPDATE voice_call SET status = $2, note = $3, error = $4 WHERE id = $1`, [c.id, status, note, error])
+  console.log(`[voice] xong #${c.order_id} ${c.outcome ?? "lỗi"}${error ? ` — ${error}` : ""}`)
+  if (!c.test) await refresh?.(c.order_id).catch(() => {})
+  if (Number(call?.billsec) > 0) await saveTranscript(c.call_id).catch(() => {})
+  return true
+}
+
+async function saveTranscript(callId: string): Promise<void> {
+  const t = (await firetell("GET", `/transcriptions?call_id=${encodeURIComponent(callId)}&limit=1`)).data?.[0]
+  if (t?.call_id === callId && t.full_text) await getPool().query(`UPDATE voice_call SET transcript = $2 WHERE call_id = $1`, [callId, t.full_text])
+}
+
+/** Firetell webhook. Calls we did not start (Console test calls) are ignored. */
+export async function onFiretellEvent(event: string, data: any, refresh?: Refresh): Promise<void> {
+  const callId = String(data?.call_id ?? "")
+  if (!callId) return
+  await ensureTable()
+  const { rows: [row] } = await getPool().query(`SELECT id FROM voice_call WHERE call_id = $1`, [callId])
+  if (!row) return
+  if (event === "call.transcription.completed") return saveTranscript(callId)
+  if (event !== "call.ended") return
+  if (await closeCall(row.id, data, refresh)) await runDue()
+}
+
+/** Every 15 minutes: pick up whatever a lost webhook or a restart left behind. */
+export async function sweep(refresh?: Refresh): Promise<void> {
+  if (!keysReady()) return
   await ensureTable()
   const pool = getPool()
   // A crash between claim and note: free the order and say so, never write the note twice.
   await pool.query(`UPDATE voice_call SET status = 'xong', error = 'Không rõ đã ghi note chưa' WHERE status = 'ghi' AND ended_at < now() - interval '10 minutes'`)
-  const { rows: open } = await pool.query(`SELECT * FROM voice_call WHERE status = 'dang_goi'`)
-  if (!open.length) return 0
-  const list: any[] = (await firetell("GET", "/calls?limit=50")).data ?? []
-  let n = 0
-  for (const row of open) {
-    const call = row.call_id ? list.find((c) => c.id === row.call_id) : null
-    const stale = Date.now() - +new Date(row.created_at) > 15 * MIN
-    if (!call?.end_time && !stale) continue
-    const f = call?.end_time ? finalOutcome(row.outcome, call) : { status: row.outcome ? "xong" : "loi", outcome: row.outcome }
-    const { rowCount } = await pool.query(
-      `UPDATE voice_call SET status = 'ghi', outcome = $2, talk_sec = $3, ended_at = now() WHERE id = $1 AND status = 'dang_goi'`,
-      [row.id, f.outcome, Number(call?.billsec) || 0])
-    if (!rowCount) continue // another instance took it
-    n++
-    const callbackAt = row.callback_at ? +new Date(row.callback_at) : null
-    const past = (await pastCalls([row.order_id])).get(row.order_id) ?? []
-    const s = aiState({ createdAt: Date.now(), humanTouchedAt: null, now: Date.now(), calls: past.map((c) => (c.status === "ghi" ? { ...c, status: f.status } : c)) })
-    const note = f.outcome
-      ? buildNote({ outcome: f.outcome, callbackAt, detail: row.detail, addressText: row.address_saved ? row.address?.text : null, handoff: handsOff(f.outcome) || s.state === "handoff" })
-      : null
-    let error: string | null = f.status === "loi" ? `Cuộc gọi lỗi: ${call?.status ?? "không thấy trong nhật ký"} ${call?.hangup_cause ?? ""}`.trim() : null
-    if (note && !row.test) {
-      try { await writeNote(row.order_id, note) } catch (e: any) { error = `Chưa ghi được note POS: ${e.message}`.slice(0, 300) }
-      await refresh?.(row.order_id).catch(() => {})
+  const { rows: open } = await pool.query(`SELECT id, call_id, created_at FROM voice_call WHERE status = 'dang_goi'`)
+  if (open.length) {
+    const list: any[] = (await firetell("GET", "/calls?limit=50")).data ?? []
+    for (const row of open) {
+      const call = list.find((c) => row.call_id && c.id === row.call_id && c.end_time)
+      if (call || Date.now() - +new Date(row.created_at) > 15 * MIN) await closeCall(row.id, call ?? null, refresh)
     }
-    const transcript = call?.billsec > 0
-      ? await firetell("GET", `/transcriptions?call_id=${row.call_id}&limit=1`).then((r) => r.data?.[0]?.full_text ?? null).catch(() => null)
-      : null
-    await pool.query(`UPDATE voice_call SET status = $2, note = $3, error = $4, transcript = $5 WHERE id = $1`, [row.id, f.status, note, error, transcript])
-    console.log(`[voice] xong #${row.order_id} ${f.outcome ?? "lỗi"}${error ? ` — ${error}` : ""}`)
   }
-  return n
+  // Claimed, but the server died before dialing or before planning the next step.
+  await pool.query(
+    `UPDATE voice_schedule s SET status = 'cho', updated_at = now() WHERE status = 'dang_goi' AND updated_at < now() - interval '15 minutes'
+        AND NOT EXISTS (SELECT 1 FROM voice_call c WHERE c.order_id = s.order_id AND c.status IN ('dang_goi', 'ghi'))`)
+  const since = await liveSince()
+  if (since) await planNew(since, null)
+  await runDue()
 }
 
-/** Dial what is due. Stops for 30 minutes after 3 failed dials in a row (no credit, trunk down…). */
-export async function dialDue(): Promise<void> {
-  if (!voiceLive()) return
-  await ensureTable()
-  const pool = getPool()
-  const { rows: recent } = await pool.query(`SELECT status, ended_at FROM voice_call WHERE status IN ('xong', 'loi') ORDER BY id DESC LIMIT 3`)
-  if (recent.length === 3 && recent.every((r: any) => r.status === "loi") && Date.now() - +new Date(recent[0].ended_at) < 30 * MIN) return
-  const { rows: [{ n }] } = await pool.query(`SELECT count(*)::int AS n FROM voice_call WHERE status = 'dang_goi'`)
-  let free = MAX_LINES - n
-  if (free <= 0) return
-  for (const c of (await findDue()).due) {
-    if (free-- <= 0) return
-    await dial(c)
+// ---- For the sale queue and the schedule page ----
+
+/** Labels for the sale queue. Empty while the AI is off or on any failure: the queue is then unchanged. */
+export async function aiLabels(orderIds: string[], now: number): Promise<Map<string, { label: string; dueAt: number }>> {
+  const out = new Map<string, { label: string; dueAt: number }>()
+  try {
+    if (!orderIds.length || !(await liveSince())) return out
+    const { rows } = await getPool().query(`SELECT * FROM voice_schedule WHERE order_id = ANY($1) AND status IN ('cho', 'dang_goi', 'chuyen_sale')`, [orderIds])
+    for (const r of rows) {
+      const due = +new Date(r.due_at)
+      if (r.status === "dang_goi") out.set(r.order_id, { label: "AI đang gọi", dueAt: now + 5 * MIN })
+      else if (r.status === "chuyen_sale") out.set(r.order_id, { label: `AI: ${r.why}`, dueAt: +new Date(r.updated_at) })
+      else if (due >= now - LATE) out.set(r.order_id, { label: `AI gọi lần ${r.attempt} lúc ${fmtVnTime(due)}`, dueAt: Math.max(due, now + MIN) })
+    }
+  } catch (e: any) {
+    console.error("[voice] aiLabels:", e.message)
   }
+  return out
+}
+
+export type ScheduleAction = "goi_ngay" | "doi_gio" | "huy" | "chuyen_sale"
+/** A person changes the plan of one order. Returns an error message, or null when done. */
+export async function editSchedule(orderId: string, action: ScheduleAction, dueAt: number | null, by: string): Promise<string | null> {
+  await ensureTable()
+  const call = action === "goi_ngay" || action === "doi_gio"
+  if (call && !(await liveSince())) return "AI gọi đang tắt"
+  if (action === "doi_gio" && !(dueAt && dueAt > Date.now() && dueAt < Date.now() + 7 * 24 * 60 * MIN)) return "Giờ gọi phải ở tương lai, trong 7 ngày tới"
+  const { rowCount } = await getPool().query(
+    `UPDATE voice_schedule SET status = $2, why = $3, manual = $4, due_at = COALESCE($5, due_at), reason = CASE WHEN $4 THEN $6 ELSE reason END, updated_at = now()
+      WHERE order_id = $1 AND status <> 'dang_goi'`,
+    [orderId, call ? "cho" : action === "huy" ? "huy" : "chuyen_sale", call ? null : `${action === "huy" ? "Hủy" : "Chuyển sale"} bởi ${by}`, call,
+      action === "goi_ngay" ? new Date() : action === "doi_gio" ? new Date(dueAt!) : null, `${by} ${action === "goi_ngay" ? "bấm gọi ngay" : "dời giờ"}`])
+  if (!rowCount) return "Đơn không có trong lịch hoặc AI đang gọi"
+  await runDue()
+  return null
+}
+
+export async function listSchedule(): Promise<any[]> {
+  await ensureTable()
+  const { rows } = await getPool().query(
+    `SELECT s.order_id, s.status, s.due_at, s.attempt, s.reason, s.why, s.updated_at,
+            po.customer_name, po.customer_phone, (po.raw->>'cod')::numeric AS cod,
+            (SELECT string_agg((i->>'name') || ' x' || (i->>'qty'), ', ') FROM jsonb_array_elements(CASE WHEN jsonb_typeof(po.items) = 'array' THEN po.items ELSE '[]'::jsonb END) i) AS products,
+            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', c.id, 'at', c.created_at, 'status', c.status, 'talk_sec', c.talk_sec,
+                      'note', c.note, 'error', c.error, 'transcript', c.transcript) ORDER BY c.id DESC), '[]'::jsonb) FROM voice_call c WHERE c.order_id = s.order_id AND NOT c.test) AS calls
+       FROM voice_schedule s LEFT JOIN pancake_order po ON po.id = s.order_id
+      WHERE s.status IN ('cho', 'dang_goi') OR s.updated_at > now() - interval '7 days'
+      ORDER BY CASE s.status WHEN 'dang_goi' THEN 0 WHEN 'cho' THEN 1 ELSE 2 END, CASE WHEN s.status = 'cho' THEN s.due_at END, s.updated_at DESC
+      LIMIT 200`)
+  return rows
 }

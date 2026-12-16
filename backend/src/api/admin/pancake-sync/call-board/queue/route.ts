@@ -6,8 +6,8 @@ import {
   attemptHasNote, parseCallbackAt, computeNextAction,
   computePriority, interleave, warmReputations, cachedReputation,
 } from "../../../../../lib/sale-queue"
-import { aiStatesForQueue } from "../../../../../lib/voice-calls"
-import { NOTE_PREFIX, fmtVnTime } from "../../../../../lib/voice-rules"
+import { aiLabels } from "../../../../../lib/voice-calls"
+import { NOTE_PREFIX } from "../../../../../lib/voice-rules"
 
 const MIN = 60_000
 
@@ -75,20 +75,19 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     // and phones still missing are scored neutral until the next refresh.
     // ~7s for 140 phones cold: wait at most 3s, let the rest fill in the background (cache 6h).
     const repPhones = rows
-      .filter((r: any) => r.status === 0 && (seller === "all" || r.seller_id === seller))
+      .filter((r: any) => r.status === 0 && (seller === "all" || !r.seller_id || r.seller_id === seller))
       .map((r: any) => r.customer_phone)
     await warmReputations(repPhones, 3000)
     void warmReputations(repPhones, 30_000).catch(() => {})
 
     // phanviet.vn orders the AI is calling or has just handed over (empty while the AI is off).
-    const aiStates = await aiStatesForQueue(rows.filter((r: any) => r.status === 0).map((r: any) => {
+    // Once a person noted or called, the order is theirs and shows as usual.
+    const aiNext = await aiLabels(rows.filter((r: any) => {
+      if (r.status !== 0) return false
       const createdAt = new Date(r.pancake_created_at).getTime()
-      const people = [
-        ...(Array.isArray(r.notes) ? r.notes : []).filter((n: any) => !String(n.message ?? "").startsWith(NOTE_PREFIX)).map((n: any) => Number(n.at_ms) || now),
-        ...(callsByKey.get(phoneKey(r.customer_phone)) ?? []).filter((c) => c.at >= createdAt - 10 * MIN).map((c) => c.at),
-      ]
-      return { id: String(r.id), createdAt, humanTouchedAt: people.length ? Math.max(...people) : null }
-    }), now)
+      return !(Array.isArray(r.notes) ? r.notes : []).some((n: any) => !String(n.message ?? "").startsWith(NOTE_PREFIX))
+        && !(callsByKey.get(phoneKey(r.customer_phone)) ?? []).some((c) => c.at >= createdAt - 10 * MIN)
+    }).map((r: any) => String(r.id)), now)
 
     const queue: any[] = []
     const waiting: any[] = []
@@ -113,7 +112,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
         marketer_name: r.marketer_name,
         tags,
       }
-      if (seller !== "all" && r.seller_id !== seller) continue
+      if (seller !== "all" && r.seller_id && r.seller_id !== seller) continue // no sale = everyone's
       if (r.status !== 0) {
         waiting.push({ ...base, hours_open: Math.floor((now - createdAt) / 3_600_000) })
         continue
@@ -144,10 +143,8 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
         customerDeclined: tags.some((t) => /khách không đặt/i.test(t)),
         now,
       })
-      const ai = aiStates.get(String(r.id))
-      if (ai?.state === "calling") next = { code: "callback", label: "AI đang gọi", dueAt: now + 5 * MIN }
-      else if (ai?.state === "scheduled") next = { code: "callback", label: `AI gọi lần ${ai.attempt} lúc ${fmtVnTime(ai.dueAt)}`, dueAt: Math.max(ai.dueAt, now + MIN) }
-      else if (ai?.state === "handoff") next = { code: "callback", label: `AI: ${ai.label}`, dueAt: ai.since }
+      const ai = aiNext.get(String(r.id))
+      if (ai) next = { code: "callback", ...ai }
       const bucket = next.code === "cancel" ? "cancel"
         : next.dueAt < now - 30 * MIN ? "overdue"
         : next.dueAt <= now ? "now"

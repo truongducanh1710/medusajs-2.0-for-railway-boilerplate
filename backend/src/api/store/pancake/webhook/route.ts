@@ -4,6 +4,7 @@ import { Modules } from "@medusajs/framework/utils"
 import { PANCAKE_WEBHOOK_SECRET, getPancakeShopsForMarket } from "../../../../lib/constants"
 import { mapPancakeOrder, statusLabel } from "../../../../modules/pancake-sync/service"
 import { extractNotesForOrder, extractTags } from "../../../../modules/pancake-sync/extractors"
+import { onPosOrder } from "../../../../lib/voice-calls"
 import { sendPurchaseEvent } from "../../../../lib/fb-capi"
 import { isDigitalFlag, sendDigitalDeliveryIfNeeded } from "../../../../lib/digital-delivery"
 import { fixMarketerFromUtm } from "../../../../lib/pancake"
@@ -173,6 +174,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
           }
           upsertSuccess = true
           console.log(`[Pancake Webhook] ✓ Synced order #${pancakeOrderId} → ${label} (full)`)
+          if (market === "VN") void onPosOrder(String(pancakeOrderId), Number(rawOrder.status)) // AI gọi xác nhận đơn web
 
           // Marketer theo tên camp (utm_source), không theo landing. PUT này kích hoạt
           // webhook mới → lần đó marketer đã khớp nên không lặp.

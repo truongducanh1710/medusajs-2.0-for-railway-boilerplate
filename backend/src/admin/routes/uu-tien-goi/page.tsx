@@ -2,6 +2,7 @@ import { defineRouteConfig } from "@medusajs/admin-sdk"
 import { useEffect, useRef, useState } from "react"
 import { apiFetch } from "../../lib/api-client"
 import SalePeriodSummary from "../../components/sale-period-summary"
+import AiCallSchedule from "../../components/ai-call-schedule"
 import { useResizableColumns, type ColumnDef as ResizableColDef } from "../../lib/resizable-columns"
 import { withRouteGuard } from "../../components/route-guard"
 
@@ -166,7 +167,35 @@ function NoteModal({ order, onClose }: { order: any; onClose: () => void }) {
 
 // ---- Main page ----
 
+const TABS = [{ id: "uu-tien", label: "Ưu tiên gọi" }, { id: "lich-ai", label: "Lịch AI gọi" }]
+
 const UuTienGoiPage = () => {
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") === "lich-ai" ? "lich-ai" : "uu-tien")
+  const pickTab = (id: string) => {
+    setTab(id)
+    window.history.replaceState(null, "", id === "lich-ai" ? "?tab=lich-ai" : window.location.pathname)
+  }
+  return (
+    <div className="p-6 max-w-6xl mx-auto space-y-5">
+      <div role="tablist" className="flex gap-1 border-b">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            onClick={() => pickTab(t.id)}
+            className={`px-4 py-2 text-sm -mb-px border-b-2 ${tab === t.id ? "border-violet-600 text-violet-700 font-medium" : "border-transparent text-gray-500 hover:text-gray-700"}`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tab === "lich-ai" ? <AiCallSchedule /> : <PriorityBoard />}
+    </div>
+  )
+}
+
+const PriorityBoard = () => {
   const [orders, setOrders] = useState<any[]>([])
   const [summary, setSummary] = useState<any>({})
   const [sellers, setSellers] = useState<any[]>([])
@@ -240,7 +269,7 @@ const UuTienGoiPage = () => {
   const minutesAgo = Math.floor((Date.now() - lastRefresh.getTime()) / 60000)
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-5">
+    <div className="space-y-5">
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
