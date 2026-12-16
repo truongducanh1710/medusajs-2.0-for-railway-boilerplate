@@ -2,7 +2,8 @@
 //
 // Event driven, no polling:
 //   POS webhook (new order)        → a row in voice_schedule, due now → runDue()
-//   Firetell webhook (call.ended)  → closeCall(): POS note + next step in voice_schedule → runDue()
+//   Firetell webhook (call.ended)  → closeCall(): AI reads the transcript (voice-read.ts) → POS note,
+//                                    address, next step in voice_schedule → runDue()
 //   later calls (+2h, +4h, hẹn)    → ONE timer, set for the earliest due row
 // The 15-minute job only covers a lost webhook or a restart. Medusa runs its jobs one after
 // another, so a per-minute job was 88s late at the median (16/12/2026).
@@ -11,13 +12,21 @@
 import { timingSafeEqual } from "crypto"
 import { getPool } from "./db"
 import { pos, phoneKey, SALE_ROSTER } from "./sale-queue"
-import { buildNote, finalOutcome, fmtVnTime, notForAi, nextStep, orderContext, LATE, NOTE_PREFIX, TOO_LATE, type PastCall } from "./voice-rules"
+import { addressFromText } from "./voice-address"
+import { readCall } from "./voice-read"
+import { buildNote, finalOutcome, fmtVnTime, greeting, missingAddress, notForAi, nextStep, orderBlock, orderContext, LATE, NOTE_PREFIX, TOO_LATE, type PastCall } from "./voice-rules"
 
 const MIN = 60_000
 const FIRETELL = process.env.FIRETELL_API_BASE || "https://phanviet2.firetell.vn/api/v1"
 const AGENT = process.env.VOICE_AGENT_ID || "va_4d8eb7bde033eedfbaf1d9"
 const FROM = process.env.VOICE_FROM_NUMBER || "6901110000"
-const MAX_LINES = Number(process.env.VOICE_MAX_LINES) || 1
+// Firetell cannot pass data with a call, and fetching the order by a tool after pick-up cost 8s of
+// "chờ em một chút". So the order is written into the instructions just before dialing:
+// version TEMPLATE (edited by people, has {{DON_HANG}}) + this order → version CALL (never edit).
+const TEMPLATE = Number(process.env.VOICE_TEMPLATE_VERSION) || 5
+const CALL = Number(process.env.VOICE_CALL_VERSION) || 6
+/** One call at a time: calls share version CALL. More lines need one version per line. */
+const MAX_LINES = 1
 const MAX_SECONDS = 240
 
 type Refresh = (orderId: string) => Promise<unknown>
@@ -229,8 +238,11 @@ async function dialPlanned(plan: any): Promise<void> {
     ?? (!plan.manual && (hasHumanNote(o) || (await saleCalled(o.bill_phone_number, plan.order_created_at))) ? "sale đã xử lý" : null)
   if (why) return setStep(id, { status: "bo_qua", why })
   try {
-    const r = await dial({ order_id: id, phone: String(o.bill_phone_number), attempt: plan.attempt, context: orderContext(o, plan.attempt) })
-    if (!r) await setStep(id, { status: "cho", dueAt: Date.now() + 5 * MIN }) // this phone is on another call
+    const address = missingAddress(o).length
+      ? await addressFromText(o.shipping_address?.address, o.shipping_address?.province_name).catch(() => null)
+      : null
+    const r = await dial({ order_id: id, phone: String(o.bill_phone_number), attempt: plan.attempt, context: orderContext(o, plan.attempt, address?.text), address })
+    if (!r) await setStep(id, { status: "cho", dueAt: Date.now() + 5 * MIN }) // the line is busy
   } catch (e: any) {
     console.error(`[voice] #${id}:`, e.message)
     await planNext(id)
@@ -265,23 +277,38 @@ export async function runDue(): Promise<void> {
   }
 }
 
-/** Insert first (the unique index is the lock), dial second. Null = that phone already has an open call. */
-export async function dial(c: { order_id: string; phone: string; attempt: number; context: any; test?: boolean }): Promise<{ id: number; call_id: string } | null> {
+/** Writes this order into version CALL of the agent. Throws when Firetell did not take it: never call with the previous order. */
+async function loadOrderIntoAgent(context: any): Promise<void> {
+  const t = (await firetell("GET", `/voice-agents/${AGENT}?version=${TEMPLATE}`)).settings
+  if (t?.version !== TEMPLATE || !String(t.instructions).includes("{{DON_HANG}}")) throw new Error(`Kịch bản mẫu (bản ${TEMPLATE}) thiếu {{DON_HANG}}`)
+  const instructions = t.instructions.replace("{{DON_HANG}}", () => orderBlock(context))
+  const copy = ["provider", "model_id", "voice_id", "language", "temperature", "speed", "enable_noise_reduction", "enable_conversation_memory",
+    "enable_recording", "max_call_duration_seconds", "builtin_tools", "tools_id", "knowledge_base_ids"]
+  await firetell("PATCH", `/voice-agents/${AGENT}/settings`, {
+    version: CALL, instructions, ...Object.fromEntries(copy.map((k) => [k, t[k]])),
+  })
+  const got = (await firetell("GET", `/voice-agents/${AGENT}?version=${CALL}`)).settings
+  if (got?.version !== CALL || got.instructions !== instructions) throw new Error("Firetell chưa nhận kịch bản của đơn này")
+}
+
+/** Insert first (the row is the lock), dial second. Null = another call is open. */
+export async function dial(c: { order_id: string; phone: string; attempt: number; context: any; address?: any; test?: boolean }): Promise<{ id: number; call_id: string } | null> {
   await ensureTable()
   const pool = getPool()
   const key = phoneKey(c.phone)
   const { rows } = await pool.query(
-    `INSERT INTO voice_call (order_id, test, phone_key, attempt, context) VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO voice_call (order_id, test, phone_key, attempt, context, address)
+     SELECT $1, $2, $3, $4::int, $5::jsonb, $6::jsonb WHERE (SELECT count(*) FROM voice_call WHERE status = 'dang_goi') < $7
      ON CONFLICT (phone_key) WHERE status IN ('dang_goi', 'ghi') DO NOTHING RETURNING id`,
-    [c.order_id, !!c.test, key, c.attempt, JSON.stringify(c.context)])
+    [c.order_id, !!c.test, key, c.attempt, JSON.stringify(c.context), c.address ? JSON.stringify({ ...c.address, typed: true }) : null, MAX_LINES])
   if (!rows[0]) return null
-  const version = Number(process.env.VOICE_AGENT_VERSION) || undefined
   try {
+    await loadOrderIntoAgent(c.context)
     const r = await firetell("POST", "/calls/make", {
       from: { number: FROM, name: "Gia Dung Phan Viet" },
       to: { number: `+84${key}` },
       max_duration: MAX_SECONDS + 30,
-      actions: [{ action: "connect_voice_agent", params: { voice_agent_id: AGENT, ...(version ? { version } : {}), timeout: 30, max_duration_seconds: MAX_SECONDS } }],
+      actions: [{ action: "connect_voice_agent", params: { voice_agent_id: AGENT, version: CALL, welcome_message: greeting(c.context), timeout: 30, max_duration_seconds: MAX_SECONDS } }],
     })
     const callId = r.call_id ?? r.data?.call_id
     if (!callId) throw new Error("Firetell không trả về call_id")
@@ -294,16 +321,6 @@ export async function dial(c: { order_id: string; phone: string; attempt: number
   }
 }
 
-/** The open call a tool request belongs to. The customer's number is the fallback for a call_id not stored yet. */
-export async function openCall(callId: string, ...numbers: unknown[]): Promise<any | null> {
-  await ensureTable()
-  const keys = numbers.map((n) => phoneKey(String(n ?? ""))).filter((k) => k.length === 9)
-  const { rows } = await getPool().query(
-    `SELECT * FROM voice_call WHERE status = 'dang_goi' AND created_at > now() - interval '15 minutes'
-        AND (call_id = $1 OR (call_id IS NULL AND phone_key = ANY($2))) ORDER BY (call_id = $1) DESC NULLS LAST, id DESC LIMIT 1`, [callId, keys])
-  return rows[0] ?? null
-}
-
 // ---- After the call ----
 
 async function writeNote(orderId: string, message: string) {
@@ -313,34 +330,96 @@ async function writeNote(orderId: string, message: string) {
   await pos("POST", `/customers/${customerId}/create_note`, { message, order_id: Number(o.system_id ?? o.id) })
 }
 
-/** Settle one ended call: outcome, next step, the one POS note. A repeated webhook finds it claimed and does nothing. */
+/**
+ * After the call, so the customer never waits for POS. POS zeroes the shipping fee and assigns a
+ * sale again when an address changes (order #102640, 16/12): send the fee along and put both back.
+ */
+async function saveAddress(orderId: string, a: any): Promise<void> {
+  const o = (await pos("GET", `/orders/${orderId}`))?.data
+  if (o?.status !== 0) throw new Error("đơn không còn ở trạng thái Mới")
+  const keep = { shipping_fee: Number(o.shipping_fee) || 0, is_free_shipping: !!o.is_free_shipping }
+  const r = await pos("PUT", `/orders/${orderId}`, {
+    ...keep,
+    shipping_address: {
+      full_name: o.shipping_address?.full_name || o.bill_full_name,
+      phone_number: o.shipping_address?.phone_number || o.bill_phone_number,
+      address: a.detail,
+      country_code: "84",
+      ...a.codes,
+    },
+  })
+  // POS can answer 200 and keep the old address — only the returned commune proves the write.
+  const got = r?.data?.shipping_address ?? {}
+  if (![got.commune_id, got.new_commune_id].includes(a.codes.commune_id)) throw new Error("POS giữ địa chỉ cũ")
+  await new Promise((done) => setTimeout(done, 2000))
+  const after = (await pos("PUT", `/orders/${orderId}`, { ...keep, assigning_seller_id: o.assigning_seller_id ?? null }))?.data
+  if (Number(after?.cod) !== Number(o.cod)) throw new Error(`POS đổi tiền thu từ ${Number(o.cod)} thành ${Number(after?.cod)}, cần sửa lại`)
+}
+
+/** The transcript is ready within seconds of hanging up, sometimes just after call.ended. */
+async function waitTranscript(callId: string): Promise<string | null> {
+  for (let i = 0; i < 6; i++) {
+    const t = await saveTranscript(callId).catch(() => null)
+    if (t) return t
+    await new Promise((done) => setTimeout(done, 4000))
+  }
+  return null
+}
+
+/**
+ * Settle one ended call: what the customer wanted, the next step, the address, the one POS note.
+ * A repeated webhook finds it claimed and does nothing. The note column is filled just before POS
+ * is written, so after a crash sweep() knows whether the work still has to be done.
+ */
 async function closeCall(id: number, call: { status?: string; billsec?: number; hangup_cause?: string } | null, refresh?: Refresh): Promise<boolean> {
   const pool = getPool()
-  const line = call ? finalOutcome(null, call).outcome : null
-  // COALESCE: what the agent reported wins over what the line says.
   const { rows: [c] } = await pool.query(
-    `UPDATE voice_call SET status = 'ghi', outcome = COALESCE(outcome, $2), talk_sec = $3, ended_at = now() WHERE id = $1 AND status = 'dang_goi' RETURNING *`,
-    [id, line, Number(call?.billsec) || 0])
+    `UPDATE voice_call SET status = 'ghi', talk_sec = $2, ended_at = now() WHERE id = $1 AND status = 'dang_goi' RETURNING *`, [id, Number(call?.billsec) || 0])
   if (!c) return false
-  const status = c.outcome ? "xong" : "loi"
+
+  let outcome = call ? finalOutcome(call).outcome : null
+  let detail: string | null = null
+  let callbackAt: number | null = null
+  // What the customer typed, unless they gave another place on the phone.
+  let address = c.address
+  if (outcome === "khong_ro") {
+    const text = await waitTranscript(c.call_id)
+    const said = text ? await readCall(c.context, text, Date.now()).catch((e) => { console.error(`[voice] đọc lời thoại #${c.order_id}:`, e.message); return null }) : null
+    if (said) {
+      ({ outcome, detail, callbackAt } = said)
+      if (said.address || said.addressUnclear) address = said.address
+    } else detail = text ? "AI chưa đọc được lời thoại, sale xem lại" : "Không có lời thoại"
+  }
+  const agreed = outcome === "dong_y"
+  if (agreed && !address && c.context?.don_hang?.dia_chi_con_thieu !== "không thiếu") detail = [detail, `Còn thiếu địa chỉ: ${c.context?.don_hang?.dia_chi_con_thieu}`].filter(Boolean).join(". ")
+
+  await pool.query(`UPDATE voice_call SET outcome = $2, detail = $3, callback_at = $4, address = $5, address_saved = false WHERE id = $1`,
+    [c.id, outcome, detail, callbackAt ? new Date(callbackAt) : null, address ? JSON.stringify(address) : null])
   const handoff = c.test ? false : await planNext(c.order_id)
-  const note = c.outcome
-    ? buildNote({ outcome: c.outcome, callbackAt: c.callback_at ? +new Date(c.callback_at) : null, detail: c.detail, addressText: c.address_saved ? c.address?.text : null, handoff })
-    : null
-  let error: string | null = status === "loi" ? `Cuộc gọi lỗi: ${call?.status ?? "không thấy trong nhật ký"} ${call?.hangup_cause ?? ""}`.trim() : null
+  let error: string | null = outcome ? null : `Cuộc gọi lỗi: ${call?.status ?? "không thấy trong nhật ký"} ${call?.hangup_cause ?? ""}`.trim()
+  let saved = false
+  if (agreed && address && !c.test) {
+    try { await saveAddress(c.order_id, address); saved = true } catch (e: any) {
+      error = `Địa chỉ: ${e.message}`.slice(0, 200)
+      detail = [detail, `CẦN KIỂM TRA địa chỉ và tiền thu: ${e.message}`].filter(Boolean).join(". ").slice(0, 400)
+    }
+  }
+  const note = outcome ? buildNote({ outcome, callbackAt, detail, addressText: saved ? address.text : null, handoff }) : null
+  await pool.query(`UPDATE voice_call SET note = $2, address_saved = $3 WHERE id = $1`, [c.id, note, saved])
   if (note && !c.test) {
     try { await writeNote(c.order_id, note) } catch (e: any) { error = `Chưa ghi được note POS: ${e.message}`.slice(0, 300) }
   }
-  await pool.query(`UPDATE voice_call SET status = $2, note = $3, error = $4 WHERE id = $1`, [c.id, status, note, error])
-  console.log(`[voice] xong #${c.order_id} ${c.outcome ?? "lỗi"}${error ? ` — ${error}` : ""}`)
+  await pool.query(`UPDATE voice_call SET status = $2, error = $3 WHERE id = $1`, [c.id, outcome ? "xong" : "loi", error])
+  console.log(`[voice] xong #${c.order_id} ${outcome ?? "lỗi"}${error ? ` — ${error}` : ""}`)
   if (!c.test) await refresh?.(c.order_id).catch(() => {})
-  if (Number(call?.billsec) > 0) await saveTranscript(c.call_id).catch(() => {})
   return true
 }
 
-async function saveTranscript(callId: string): Promise<void> {
+async function saveTranscript(callId: string): Promise<string | null> {
   const t = (await firetell("GET", `/transcriptions?call_id=${encodeURIComponent(callId)}&limit=1`)).data?.[0]
-  if (t?.call_id === callId && t.full_text) await getPool().query(`UPDATE voice_call SET transcript = $2 WHERE call_id = $1`, [callId, t.full_text])
+  if (t?.call_id !== callId || !t.full_text) return null
+  await getPool().query(`UPDATE voice_call SET transcript = $2 WHERE call_id = $1`, [callId, t.full_text])
+  return t.full_text
 }
 
 /** Firetell webhook. Calls we did not start (Console test calls) are ignored. */
@@ -350,7 +429,7 @@ export async function onFiretellEvent(event: string, data: any, refresh?: Refres
   await ensureTable()
   const { rows: [row] } = await getPool().query(`SELECT id FROM voice_call WHERE call_id = $1`, [callId])
   if (!row) return
-  if (event === "call.transcription.completed") return saveTranscript(callId)
+  if (event === "call.transcription.completed") return void (await saveTranscript(callId))
   if (event !== "call.ended") return
   if (await closeCall(row.id, data, refresh)) await runDue()
 }
@@ -360,8 +439,10 @@ export async function sweep(refresh?: Refresh): Promise<void> {
   if (!keysReady()) return
   await ensureTable()
   const pool = getPool()
-  // A crash between claim and note: free the order and say so, never write the note twice.
-  await pool.query(`UPDATE voice_call SET status = 'xong', error = 'Không rõ đã ghi note chưa' WHERE status = 'ghi' AND ended_at < now() - interval '10 minutes'`)
+  // Crashed while closing a call: with the note already prepared never write it twice, else close it again.
+  await pool.query(
+    `UPDATE voice_call SET status = CASE WHEN note IS NULL THEN 'dang_goi' ELSE 'xong' END, error = CASE WHEN note IS NULL THEN error ELSE 'Không rõ đã ghi note chưa' END
+      WHERE status = 'ghi' AND ended_at < now() - interval '10 minutes'`)
   const { rows: open } = await pool.query(`SELECT id, call_id, created_at FROM voice_call WHERE status = 'dang_goi'`)
   if (open.length) {
     const list: any[] = (await firetell("GET", "/calls?limit=50")).data ?? []

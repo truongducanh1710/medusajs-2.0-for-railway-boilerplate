@@ -6,11 +6,11 @@ const SAMPLE = {
   loai_cuoc_goi: "Xác nhận đơn",
   muc_tieu: "Xác nhận khách có nhận đơn không, kiểm tra sản phẩm, số tiền, và có đủ địa chỉ giao hàng.",
   lan_goi_thu: 1,
-  cau_noi_tiep_theo: "Dạ có phải em đang gọi cho Nguyễn Văn Thử không ạ?",
   don_hang: {
     ten_nguoi_nhan: "Nguyễn Văn Thử",
     san_pham: "1 bộ lau nhà tách nước",
     tong_tien_thu: "399.000 đồng, đã gồm phí giao",
+    tien_doc: "399 nghìn đồng",
     dia_chi_hien_co: "Chưa có",
     dia_chi_con_thieu: "tỉnh thành, phường xã, số nhà hoặc thôn xóm",
   },
@@ -42,7 +42,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     const phone = String(b.test_phone ?? "").replace(/[\s.-]/g, "")
     if (!/^0[35789]\d{8}$/.test(phone)) return res.status(400).json({ error: "Số di động không hợp lệ" })
     const r = await dial({ order_id: "THU", phone, attempt: 1, context: SAMPLE, test: true })
-    if (!r) return res.status(409).json({ error: "Đang có cuộc gọi tới số này" })
+    if (!r) return res.status(409).json({ error: "Đường dây đang bận, thử lại sau ít phút" })
     res.json(r)
   } catch (err: any) {
     res.status(502).json({ error: err.message })

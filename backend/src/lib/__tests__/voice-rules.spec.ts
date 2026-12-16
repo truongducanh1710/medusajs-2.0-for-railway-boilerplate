@@ -1,7 +1,7 @@
 // constants.ts pulls in env assertions that jest cannot resolve; these rules need none of it.
 jest.mock("../constants", () => ({}))
 
-import { nextStep, buildNote, finalOutcome, notForAi, orderContext, parseVnTime, refuseOutcome, type PastCall } from "../voice-rules"
+import { nextStep, buildNote, finalOutcome, notForAi, orderContext, parseVnTime, type PastCall } from "../voice-rules"
 import { parseCallbackAt } from "../sale-queue"
 
 const at = (s: string) => Date.parse(`${s}:00+07:00`)
@@ -28,14 +28,6 @@ describe("nextStep", () => {
   })
 })
 
-it("never confirms after a change request, without an address, or with an unsaved one", () => {
-  expect(refuseOutcome("dong_y", "doi_don", [], false)).toContain("không được chốt")
-  expect(refuseOutcome("dong_y", null, ["phường xã"], false)).toContain("phường xã")
-  expect(refuseOutcome("dong_y", null, [], true)).toContain("luu_dia_chi")
-  expect(refuseOutcome("dong_y", null, [], false)).toBeNull()
-  expect(refuseOutcome("huy", "dong_y", ["phường xã"], true)).toBeNull()
-})
-
 it("accepts any future callback time within a week", () => {
   const now = at("2026-12-16T10:00")
   expect(parseVnTime("2026-12-17T14:00", now)).toBe(at("2026-12-17T14:00"))
@@ -51,12 +43,11 @@ it("writes a note both queues can read", () => {
   expect(buildNote({ outcome: "doi_don", callbackAt: null, detail: "Khách muốn 5 cái", handoff: true })).toBe("AI · Khách muốn đổi đơn · Khách muốn 5 cái · Chuyển sale")
 })
 
-it("reads the line result when the agent reported nothing", () => {
-  expect(finalOutcome(null, { status: "missed", billsec: 0 })).toEqual({ status: "xong", outcome: "knm" })
-  expect(finalOutcome(null, { status: "busy" }).outcome).toBe("may_ban")
-  expect(finalOutcome(null, { status: "failed" }).status).toBe("loi")
-  expect(finalOutcome(null, { status: "completed", billsec: 12 }).outcome).toBe("khong_ro")
-  expect(finalOutcome("doi_don", { status: "completed", billsec: 12 }).outcome).toBe("doi_don")
+it("tells a talked call from an unanswered one", () => {
+  expect(finalOutcome({ status: "missed", billsec: 0 }).outcome).toBe("knm")
+  expect(finalOutcome({ status: "busy" }).outcome).toBe("may_ban")
+  expect(finalOutcome({ status: "failed" }).outcome).toBeNull()
+  expect(finalOutcome({ status: "completed", billsec: 12 }).outcome).toBe("khong_ro")
 })
 
 it("screens orders and tells the agent only what the order holds", () => {

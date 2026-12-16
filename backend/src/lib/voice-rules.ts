@@ -22,9 +22,6 @@ export const OUTCOMES = {
 export type Outcome = keyof typeof OUTCOMES
 /** After these the AI may call the same order again; anything else goes to the sale. */
 const RETRY = new Set<string>(["knm", "may_ban", "hen"])
-/** Once the customer said one of these, a later "đồng ý" in the same call must not confirm the order. */
-const BLOCKS_CONFIRM = new Set<string>(["doi_don", "huy", "khong_dat", "sai_so", "gap_nguoi"])
-
 export const NOTE_PREFIX = "AI ·"
 /** First call right away, then +2h, +4h, at any hour of the day (shop decision 16/12/2026); from the 4th call on it needs Zalo, so a person takes over. */
 export const MAX_AI_CALLS = 3
@@ -81,17 +78,6 @@ export function fmtVnTime(ms: number): string {
   return `${p(d.getUTCHours())}:${p(d.getUTCMinutes())} ${d.getUTCDate()}/${d.getUTCMonth() + 1}`
 }
 
-/** Returns an instruction for the agent when the outcome cannot be accepted, or null. */
-export function refuseOutcome(next: Outcome, prev: string | null, missing: string[], addressPending: boolean): string | null {
-  if (next !== "dong_y") return null
-  if (prev && BLOCKS_CONFIRM.has(prev)) {
-    return "Khách đã yêu cầu thay đổi hoặc không nhận nên không được chốt. Nói em đã ghi nhận, nhân viên sẽ gọi lại, rồi chào và gọi end_call."
-  }
-  if (addressPending) return "Địa chỉ mới chưa lưu. Đọc lại cho khách, khách nói đúng thì gọi luu_dia_chi rồi mới chốt."
-  if (missing.length) return `Chưa chốt được vì còn thiếu: ${missing.join(", ")}. Hỏi khách rồi kiểm tra và lưu địa chỉ. Không lấy được thì ghi ket_qua là thieu_dia_chi.`
-  return null
-}
-
 const vnd = (n: number) => `${new Intl.NumberFormat("vi-VN").format(Math.round(n))} đồng`
 
 export function missingAddress(o: any): string[] {
@@ -117,21 +103,29 @@ export function notForAi(o: any): string | null {
   return null
 }
 
-/** What the agent is told about this call — everything it may say comes from here. */
-export function orderContext(o: any, attempt: number) {
+/** "KỆ ĐỰNG LỌ" is read out badly; names typed in capitals are spoken as a sentence. */
+const spoken = (s: string) => (s === s.toUpperCase() ? s.charAt(0) + s.slice(1).toLowerCase() : s)
+const nameCase = (s: string) => s.toLowerCase().replace(/(^|\s)(\S)/g, (_m, a, b) => a + b.toUpperCase())
+
+/**
+ * What the agent is told about this call — everything it may say comes from here.
+ * `readAddress` = the full address worked out from what the customer typed, when that succeeded.
+ */
+export function orderContext(o: any, attempt: number, readAddress: string | null = null) {
   const items = (o.items ?? []) as any[]
   // Combos are split into several lines of the same product to keep prices whole — say the total.
   const say = (list: any[]) => {
     const qty = new Map<string, number>()
     for (const i of list) {
-      const name = String(i.variation_info?.name ?? "").replace(/^🎁\s*/u, "").trim()
+      const name = spoken(String(i.variation_info?.name ?? "").replace(/^🎁\s*/u, "").trim())
       qty.set(name, (qty.get(name) ?? 0) + Number(i.quantity))
     }
     return [...qty].map(([name, n]) => `${n} ${name}`).join(", ")
   }
   const paid = items.filter((i) => Number(i.variation_info?.retail_price) > 0)
   const gifts = items.filter((i) => !(Number(i.variation_info?.retail_price) > 0))
-  const missing = missingAddress(o)
+  const missing = readAddress ? [] : missingAddress(o)
+  const who = nameCase(String(o.bill_full_name ?? "").trim())
   const a = o.shipping_address ?? {}
   const address = [a.address, a.new_commune_name ?? a.commune_name ?? a.commnue_name, a.district_name, a.new_province_name ?? a.province_name]
     .map((x) => String(x ?? "").trim()).filter(Boolean).join(", ")
@@ -139,21 +133,55 @@ export function orderContext(o: any, attempt: number) {
     loai_cuoc_goi: "Xác nhận đơn",
     muc_tieu: "Xác nhận khách có nhận đơn không, kiểm tra sản phẩm, số tiền, và có đủ địa chỉ giao hàng.",
     lan_goi_thu: attempt,
-    // Given word for word: left to itself the agent guessed "anh" from the name (test call 16/12).
-    cau_noi_tiep_theo: String(o.bill_full_name ?? "").trim()
-      ? `Dạ có phải em đang gọi cho ${String(o.bill_full_name).trim()} không ạ?`
-      : "Dạ có phải mình vừa đặt hàng trên web Phan Việt không ạ?",
     don_hang: {
-      ten_nguoi_nhan: String(o.bill_full_name ?? "").trim() || "chưa rõ",
+      ten_nguoi_nhan: who || "chưa rõ",
       san_pham: say(paid) || say(items),
       ...(gifts.length && paid.length ? { qua_tang_kem: say(gifts) } : {}),
       tong_tien_thu: `${vnd(Number(o.cod))}${Number(o.shipping_fee) > 0 && !o.is_free_shipping ? `, trong đó phí giao ${vnd(Number(o.shipping_fee))}` : ", đã gồm phí giao"}`,
-      dia_chi_hien_co: address || "Chưa có",
+      tien_doc: money(Number(o.cod)),
+      dia_chi_hien_co: readAddress ?? (address || "Chưa có"),
       dia_chi_con_thieu: missing.join(", ") || "không thiếu",
     },
     duoc_noi: "Được mở hàng kiểm tra trước khi trả tiền.",
     khong_duoc: "Không báo giá khác, không hứa quà tặng ngoài đơn, không hứa ngày giao chính xác.",
   }
+}
+
+const money = (n: number) => (n % 1000 ? vnd(n) : `${n / 1000} nghìn đồng`)
+
+/**
+ * Said as soon as the customer picks up: the whole order and one question, so nobody waits.
+ * No "có phải số của …" first (shop decision 16/12). Max 500 characters on Firetell.
+ */
+export function greeting(ctx: any): string {
+  const d = ctx.don_hang
+  const head = `Dạ em chào anh chị, em gọi từ Gia Dụng Phan Việt. Anh chị ${ctx.lan_goi_thu > 1 ? "có" : "vừa"} đặt ${d.san_pham}${d.qua_tang_kem ? `, tặng kèm ${d.qua_tang_kem}` : ""}, tổng thu ${d.tien_doc}`
+  const full = d.dia_chi_con_thieu === "không thiếu"
+    ? `${head}, giao về ${d.dia_chi_hien_co}. Em gửi đơn này cho mình nhé ạ?`
+    : d.dia_chi_hien_co === "Chưa có"
+      ? `${head}. Anh chị cho em xin địa chỉ nhận hàng ạ?`
+      : `${head}. Địa chỉ mình ghi là ${d.dia_chi_hien_co}, còn thiếu ${d.dia_chi_con_thieu}, anh chị cho em xin thêm ạ?`
+  return full.length <= 500 ? full : "Dạ em chào anh chị, em gọi từ Gia Dụng Phan Việt về đơn hàng anh chị vừa đặt. Em xin đọc lại đơn để mình xác nhận nhé ạ?"
+}
+
+/** The order as the block that replaces {{DON_HANG}} in the agent's instructions. */
+export function orderBlock(ctx: any): string {
+  const d = ctx.don_hang
+  // Customer text goes into the instructions: keep it on one line so it cannot pose as a new section.
+  const line = (s: unknown) => String(s ?? "").replace(/[\r\n#{}]+/g, " ").trim().slice(0, 500)
+  return [
+    `- Loại cuộc gọi: ${line(ctx.loai_cuoc_goi)} (lần gọi thứ ${ctx.lan_goi_thu})`,
+    `- Mục tiêu: ${line(ctx.muc_tieu)}`,
+    `- Câu mở đầu bạn đã nói khi khách nhấc máy: "${line(greeting(ctx))}"`,
+    `- Người nhận: ${line(d.ten_nguoi_nhan)}`,
+    `- Sản phẩm: ${line(d.san_pham)}`,
+    ...(d.qua_tang_kem ? [`- Quà tặng kèm: ${line(d.qua_tang_kem)}`] : []),
+    `- Tổng tiền thu: ${line(d.tong_tien_thu)}`,
+    `- Địa chỉ giao: ${line(d.dia_chi_hien_co)}`,
+    `- Địa chỉ còn thiếu: ${line(d.dia_chi_con_thieu)}`,
+    `- Được nói: ${line(ctx.duoc_noi)}`,
+    `- Không được: ${line(ctx.khong_duoc)}`,
+  ].join("\n")
 }
 
 /** One POS note per call, in the format both queues already read ("Hẹn gọi HH:MM D/M"). */
@@ -166,12 +194,9 @@ export function buildNote(c: { outcome: string; callbackAt: number | null; detai
   return parts.join(" · ")
 }
 
-/** Outcome of an ended call: what the agent reported, else what the line says. */
-export function finalOutcome(reported: string | null, call: { status?: string; billsec?: number }): { status: "xong" | "loi"; outcome: string | null } {
-  if (reported) return { status: "xong", outcome: reported }
-  if (call.status === "busy") return { status: "xong", outcome: "may_ban" }
-  if (call.status === "failed") return { status: "loi", outcome: null }
-  if (!(Number(call.billsec) > 0)) return { status: "xong", outcome: "knm" }
-  return { status: "xong", outcome: "khong_ro" }
+/** What the line alone says about an ended call; `khong_ro` = somebody talked, read the transcript. */
+export function finalOutcome(call: { status?: string; billsec?: number }): { outcome: Outcome | null } {
+  if (call.status === "busy") return { outcome: "may_ban" }
+  if (call.status === "failed") return { outcome: null }
+  return { outcome: Number(call.billsec) > 0 ? "khong_ro" : "knm" }
 }
-export const handsOff = (outcome: string) => !RETRY.has(outcome)

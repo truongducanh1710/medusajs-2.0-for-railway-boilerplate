@@ -134,6 +134,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       render_type: "new",
       country_code: "84",
     }
+    // POS can zero the shipping fee when the address changes (AI call on #102640, 16/12).
+    put.shipping_fee ??= Number(o.shipping_fee) || 0
     changes.push(`Địa chỉ: ${[put.shipping_address.address, a.commune_name, a.province_name].filter(Boolean).join(", ")}`)
   }
   if (edits && edits.note_print !== undefined && String(edits.note_print) !== String(o.note_print ?? "")) {

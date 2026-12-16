@@ -121,3 +121,78 @@ export async function matchAddress(a: { tinh?: string; quan_huyen?: string; phuo
   if (oldP) return { status: "need", field: "quan_huyen" }
   return { status: "not_found", field: "phuong_xa", suggestions: similar(communes, xa) }
 }
+
+// ---- Reading the address the customer typed on the web form ----
+
+const PROVINCE_SHORT: Record<string, string> = { hn: "ha noi", "ha noi": "ha noi", hcm: "ho chi minh", tphcm: "ho chi minh", "sai gon": "ho chi minh", "dak lak": "dak lak", "dac lac": "dak lak" }
+const words = (s: string) => fold(s).replace(/[^a-z0-9/]+/g, " ").trim()
+
+/**
+ * Finds the commune inside a typed address, so the AI can read the full address once instead of
+ * looking it up during the call. Only a single clear match counts: the commune named with its unit
+ * ("phường X", "P. X"), or next to its district. The customer still hears it and confirms.
+ */
+export async function addressFromText(typed: string, provinceName?: string | null): Promise<{ codes: AddressCodes; detail: string; text: string } | null> {
+  const clean = String(typed ?? "").normalize("NFC").replace(/,?\s*Việt Nam\.?/gi, "").replace(/\s+/g, " ").trim()
+  // One folded character per original character, so a match position is valid in both.
+  const flat = [...clean].map((ch) => fold(ch) || " ").map((ch) => (/[a-z0-9/]/.test(ch) ? ch[0] : " ")).join("")
+  if (flat.length !== [...clean].length) return null
+  const at = (name: string, from = 0): number => {
+    const m = new RegExp(`(?<![a-z0-9/])${words(name).replace(/ /g, " +")}(?![a-z0-9/])`).exec(flat.slice(from))
+    return m ? m.index + from : -1
+  }
+  const lastAt = (name: string): number => { let i = at(name), last = -1; while (i >= 0) { last = i; i = at(name, i + 1) } return last }
+
+  const [oldProvs, newProvs] = await Promise.all([geo("/provinces?country_code=84"), geo("/provinces?country_code=84&is_new=true")])
+  const named = (list: Geo[]) => {
+    const hits = list.map((p) => ({ p, i: lastAt(nameKey(p.name)) })).filter((x) => x.i >= 0)
+    for (const [short, full] of Object.entries(PROVINCE_SHORT)) {
+      const i = lastAt(short), p = list.find((x) => provKey(x.name) === full)
+      if (i >= 0 && p) hits.push({ p, i })
+    }
+    return hits.sort((a, b) => b.i - a.i)[0]?.p ?? (provinceName ? pickProvince(list, provinceName) : null)
+  }
+  const unitBefore = (i: number) => /(^| )(phuong|xa|thi tran|tt|p|x) *$/.test(flat.slice(0, i))
+  const streetBefore = (i: number) => /(^| )(duong|pho|ngo|ngach|hem|toa|khu|kdt|cho|chung cu) *$/.test(flat.slice(0, i))
+  type Hit = { i: number; unit: boolean; codes: AddressCodes; names: string[] }
+  const hits: Hit[] = []
+
+  const oldP = named(oldProvs)
+  if (oldP) {
+    for (const d of await geo(`/districts?province_id=${oldP.id}`)) {
+      const dk = nameKey(d.name)
+      const di = /^\d+$/.test(dk) ? Math.max(at(`quan ${dk}`), at(`q ${dk}`), at(`q${dk}`)) : lastAt(dk)
+      if (di < 0) continue
+      for (const c of await geo(`/communes?district_id=${d.id}`)) {
+        const i = communeAt(nameKey(c.name), di)
+        if (i >= 0) hits.push({ i, unit: unitBefore(i), codes: { province_id: oldP.id, district_id: d.id, commune_id: c.id, render_type: "old" }, names: [c.name, d.name, oldP.name] })
+      }
+    }
+  }
+  const newP = named(newProvs)
+  // "xóm Văn Sơn 1, xã Đô Lương": a commune named with its unit beats a bare name near an old district.
+  if (newP && !hits.some((h) => h.unit)) {
+    for (const c of await geo(`/communes?province_id=${newP.id}`)) {
+      const i = communeAt(nameKey(c.name), flat.length)
+      if (i >= 0 && unitBefore(i)) hits.push({ i, unit: true, codes: { province_id: newP.id, district_id: null, commune_id: c.id, render_type: "new" }, names: [c.name, newP.name] })
+    }
+  }
+  /** Last mention of the commune before `end` that is not a street name. Numbers need "phường"/"p". */
+  function communeAt(key: string, end: number): number {
+    if (/^\d+$/.test(key)) {
+      const m = new RegExp(`(?<![a-z0-9/])(?:phuong +|p *)0?${key}(?![a-z0-9/])`).exec(flat.slice(0, end))
+      return m ? m.index + m[0].length - key.length : -1
+    }
+    let found = -1
+    for (let i = at(key); i >= 0 && i + key.length <= end; i = at(key, i + 1)) if (!streetBefore(i)) found = i
+    return found
+  }
+
+  const strong = hits.filter((h) => h.unit)
+  const pool = strong.length ? strong : hits
+  if (pool.length !== 1) return null
+  const h = pool[0]
+  const detail = [...clean].slice(0, h.i).join("").replace(/[\s,.;-]*(phường|phuong|xã|xa|thị trấn|thi tran|tt|p|x)?[\s,.;-]*$/i, "").trim()
+  if (detail.length < 2) return null
+  return { codes: h.codes, detail, text: [detail, ...h.names].join(", ") }
+}
