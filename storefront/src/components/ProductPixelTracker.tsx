@@ -12,6 +12,18 @@ function fireCustomEvent(name: string) {
   window.fbq("trackCustom", name, {}, { eventID: generateEventId() })
 }
 
+function altPixelIds(altPixels?: string): string[] {
+  const key = new URLSearchParams(window.location.search).get("px2")
+  if (!key || !altPixels) return []
+  try {
+    const map = JSON.parse(altPixels)
+    const id = Object.prototype.hasOwnProperty.call(map, key) ? String(map[key]) : ""
+    return /^\d{10,20}$/.test(id) ? [id] : []
+  } catch {
+    return []
+  }
+}
+
 export default function ProductPixelTracker({
   pixelIds,
   productId,
@@ -20,6 +32,7 @@ export default function ProductPixelTracker({
   currency,
   productPixelId,
   tiktokPixelId,
+  altPixels,
 }: {
   pixelIds: string[]
   productId: string
@@ -28,6 +41,9 @@ export default function ProductPixelTracker({
   currency: string
   productPixelId?: string
   tiktokPixelId?: string
+  // Extra pixels that only load when the ad link carries ?px2=<key>, e.g. {"cv":"9436..."}.
+  // Lets one camp optimise on another pixel without sending it everyone else's traffic.
+  altPixels?: string
 }) {
   const scrollFired = useRef(new Set<number>())
   const timeFired = useRef(new Set<number>())
@@ -48,13 +64,14 @@ export default function ProductPixelTracker({
     const fire = () => {
       // Init per-product pixels (store pixel already inited by FacebookPixel).
       // fbq:ready guarantees the store pixel is up, so init order is correct.
-      for (const id of pixelIds) {
+      const ids = Array.from(new Set([...pixelIds, ...altPixelIds(altPixels)]))
+      for (const id of ids) {
         window.fbq?.("init", id)
       }
 
       // Give the product pixel its own PageView — it was not inited yet when
       // FacebookPixel fired the store PageView on hard load.
-      for (const id of pixelIds) {
+      for (const id of ids) {
         window.fbq?.("trackSingle", id, "PageView")
       }
 

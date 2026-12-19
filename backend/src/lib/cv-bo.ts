@@ -67,10 +67,13 @@ export const BASE = 300_000
 // User 19/12 "chốt, cho chạy đi. 600k 1 camp": camp xả kho kệ giá 299k/549k (ANHTD, đuôi tên _XK<số>) tính theo THU TIỀN MẶT, không theo % chi phí.
 // Nền 600k/ngày; tắt tới hết ngày khi chi ≥400k mà 0 đơn hoặc >200k tiền ads/đơn (hoà tiền mặt ~216k/đơn 1 kệ). Không tự tăng trên 600k.
 // Không tính vào % chung / lỗ ngày của kệ để không kéo theo camp kệ giá thường.
+// Camp đuôi _PXCV_XK<số> (19/12, test pixel chảo vàng): nền 300k, mốc xét 250k.
 const XK = { base: 600_000, minSpend: 400_000, maxCpo: 200_000 }
+const XK_CV = { ...XK, base: 300_000, minSpend: 250_000 }
+const xkOf = (name: string) => (/_PXCV_XK\d+$/.test(name) ? XK_CV : XK)
 export const isXk = (name: string) => /KGV_.*_XK\d+$/.test(name)
-const baseOf = (c: { name: string }) => (isXk(c.name) ? XK.base : BASE)
-const xkBad = (s: number, o: number) => s >= XK.minSpend && (o === 0 || s / o > XK.maxCpo)
+const baseOf = (c: { name: string }) => (isXk(c.name) ? xkOf(c.name).base : BASE)
+const xkBad = (name: string, s: number, o: number) => { const x = xkOf(name); return s >= x.minSpend && (o === 0 || s / o > x.maxCpo) }
 // User 28/11: chỉ tăng ngân sách khi CPC hôm nay ≤20k; tạm không test lại bộ từng thắng trên ADS342
 export const RAISE_CPC_MAX = 20_000
 export const RETEST_SKIP_ACC = "ADS342"
@@ -608,7 +611,7 @@ export async function runCheck(st: CvBoSetting, D?: BoData) {
     if (pausedToday.has(c.id)) continue // đã tắt hôm nay mà người bật lại → tôn trọng tới hết ngày
     const d = `chi ${vnd(r.s)}, ${r.o} đơn${r.o ? " " + Math.round(r.p) + "%" : ""}, ĐK FB ${r.reg}, CPC ${vnd(r.cpc)}`
     if (isXk(c.name)) {
-      if (xkBad(r.s, r.o)) { await doStatus(c, "PAUSED", "tat", `Tắt tới hết ngày (kệ xả kho): ${r.o ? `${vnd(r.s / r.o)} tiền ads/đơn >200k` : "0 đơn dù chi ≥400k"} — ${d}`, dry, r); actions++ }
+      if (xkBad(c.name, r.s, r.o)) { await doStatus(c, "PAUSED", "tat", `Tắt tới hết ngày (kệ xả kho): ${r.o ? `${vnd(r.s / r.o)} tiền ads/đơn >200k` : `0 đơn dù chi ≥${vnd(xkOf(c.name).minSpend)}`} — ${d}`, dry, r); actions++ }
       continue // không áp luật % và không tự tăng ngân sách
     }
     // User 13/11 "kệ và hộp cần tắt sớm hơn": backtest kệ 58 ngày — 5 mốc dưới cắt phần chi về sau ra 48% (mốc cũ 42%).
@@ -700,7 +703,7 @@ export async function runNight(st: CvBoSetting, userModule?: any) {
   }
   // User 10/11: camp CŨ TỐT không theo trạng thái bộ — ngày gần nhất tốt thì được chạy; chỉ khi xấu 3 ngày liền mới nghỉ 2 ngày rồi bật lại.
   // Camp cũ tốt = chạy ≥7 ngày, 100 ngày ≥10 đơn, chi ≥2tr, ≤33% (cùng mốc "bộ từng thắng").
-  const dayBad = (id: string, d: string) => { const x = D.sum(id, d, d); if (isXk(D.camps.get(id)?.name || "")) return xkBad(x.s, x.o); return x.s >= 200_000 && (x.o === 0 || pctOf(x.s, x.ds) > 45) }
+  const dayBad = (id: string, d: string) => { const x = D.sum(id, d, d); const nm = D.camps.get(id)?.name || ""; if (isXk(nm)) return xkBad(nm, x.s, x.o); return x.s >= 200_000 && (x.o === 0 || pctOf(x.s, x.ds) > 45) }
   const oldGood = (c: CampInfo) => {
     if (!c.first || c.first > addD(today, -7)) return false
     const x = D.sum(c.id, addD(today, -DATA_DAYS), today); return x.o >= 10 && x.s >= 2_000_000 && pctOf(x.s, x.ds) <= 33

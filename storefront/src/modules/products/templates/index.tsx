@@ -430,6 +430,7 @@ const ProductTemplate: React.FC<Props> = ({ product, region, countryCode }) => {
         price={basePrice}
         currency={currency}
         productPixelId={productPixelId}
+        altPixels={meta(product, "fb_pixel_alt") || undefined}
       />
       {/* Promo banner override theo sản phẩm — set metadata promo_banner */}
       {(() => {
