@@ -22,8 +22,16 @@ export function useCurrentPermissions() {
   useEffect(() => {
     if (cache && Date.now() - cache.loadedAt < 30_000) return
     fetch("/admin/permissions/me", { credentials: "include" })
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
+        // 401 on the login page must not be cached: it would hide permission-gated
+        // buttons on any page opened within the cache window after signing in.
+        if (!d?.permissions) {
+          cache = null
+          setHomeRole(null)
+          setData(null)
+          return
+        }
         const mktCode = d.mkt_code ?? null
         const mktCodes: string[] = Array.isArray(d.mkt_codes) ? d.mkt_codes : (mktCode ? [mktCode] : [])
         setHomeRole(d.role ?? null)
