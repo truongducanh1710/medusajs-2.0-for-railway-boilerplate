@@ -64,6 +64,13 @@ const PAGE_CODE: Record<string, string> = {
 }
 const UTM = "utm_source={{campaign.name}}&utm_medium={{adset.name}}&utm_campaign={{campaign.id}}&utm_content={{ad.name}}&campaign_id={{campaign.id}}&adset_id={{adset.id}}&ad_id={{ad.id}}&placement={{placement}}"
 export const BASE = 300_000
+// User 19/12 "chốt, cho chạy đi. 600k 1 camp": camp xả kho kệ giá 299k/549k (ANHTD, đuôi tên _XK<số>) tính theo THU TIỀN MẶT, không theo % chi phí.
+// Nền 600k/ngày; tắt tới hết ngày khi chi ≥400k mà 0 đơn hoặc >200k tiền ads/đơn (hoà tiền mặt ~216k/đơn 1 kệ). Không tự tăng trên 600k.
+// Không tính vào % chung / lỗ ngày của kệ để không kéo theo camp kệ giá thường.
+const XK = { base: 600_000, minSpend: 400_000, maxCpo: 200_000 }
+export const isXk = (name: string) => /KGV_.*_XK\d+$/.test(name)
+const baseOf = (c: { name: string }) => (isXk(c.name) ? XK.base : BASE)
+const xkBad = (s: number, o: number) => s >= XK.minSpend && (o === 0 || s / o > XK.maxCpo)
 // User 28/11: chỉ tăng ngân sách khi CPC hôm nay ≤20k; tạm không test lại bộ từng thắng trên ADS342
 export const RAISE_CPC_MAX = 20_000
 export const RETEST_SKIP_ACC = "ADS342"
@@ -372,13 +379,13 @@ async function doStatus(camp: CampInfo, status: "ACTIVE" | "PAUSED", action: "ta
   let ok = true, error: string | null = null, resp: any = null
   if (!dry) {
     try {
-      if (status === "ACTIVE" && (camp.budget || 0) !== BASE) await fb("POST", `/${camp.id}`, { daily_budget: BASE })
+      if (status === "ACTIVE" && (camp.budget || 0) !== baseOf(camp)) await fb("POST", `/${camp.id}`, { daily_budget: baseOf(camp) })
       resp = await fb("POST", `/${camp.id}`, { status })
     } catch (e: any) { ok = false; error = e.message }
     await campAction(camp, status === "ACTIVE" ? "activate" : "pause", { status: camp.fb_status }, { status }, resp ?? { error }, ok)
-    if (ok) { camp.fb_status = status; camp.fb_effective = status; if (status === "ACTIVE") camp.budget = BASE }
+    if (ok) { camp.fb_status = status; camp.fb_effective = status; if (status === "ACTIVE") camp.budget = baseOf(camp) }
   }
-  await logRow({ action, camp, old_budget: camp.budget ?? null, new_budget: status === "ACTIVE" ? BASE : camp.budget ?? null, reason, detail, dry, ok, error })
+  await logRow({ action, camp, old_budget: camp.budget ?? null, new_budget: status === "ACTIVE" ? baseOf(camp) : camp.budget ?? null, reason, detail, dry, ok, error })
   return ok
 }
 
@@ -429,7 +436,7 @@ export function evalBo(b: BoRow, D: BoData, asOf: string): { state: string; sinc
     // User 12/11: test có thể rơi vào ngày xấu (thứ 3/5 cố định) → so thêm với % chung của SP cùng giai đoạn:
     // SP chung X% (chi ≥1tr) thì bộ test ≤ X−5% vẫn thắng, ngưỡng trong khoảng 35–40%
     const pk = b.product || "CV"
-    const pt = [...D.camps.values()].filter((c) => c.prod === pk).reduce((a, c) => { const x = D.sum(c.id, b.state_since, asOf); a.s += x.s; a.ds += x.ds; return a }, { s: 0, ds: 0 })
+    const pt = [...D.camps.values()].filter((c) => c.prod === pk && !isXk(c.name)).reduce((a, c) => { const x = D.sum(c.id, b.state_since, asOf); a.s += x.s; a.ds += x.ds; return a }, { s: 0, ds: 0 })
     const winMax = pt.s >= 1_000_000 ? Math.min(40, Math.max(35, pctOf(pt.s, pt.ds) - 5)) : 35
     if (t.o >= 3 && p <= winMax) return { state: "WIN", since: asOf, extended: true, why: `Thắng — ${tagD}${winMax > 35 ? ` (SP chung ${fmtPct(pt.s, pt.ds)}, ngưỡng ${winMax}%)` : ""}` }
     if (dueStage === 0 && t.o > 0 && p <= 50) return { state: "TEST", since: b.state_since, extended: true, why: `Gia hạn test tới ngày phân phối 6 — ${tagD}` }
@@ -589,7 +596,7 @@ export async function runCheck(st: CvBoSetting, D?: BoData) {
     const s = +r.spend || 0, lc = +r.inline_link_clicks || 0, imp = +r.impressions || 0
     const reg = +((r.actions || []).find((a: any) => /complete_registration/.test(a.action_type))?.value || 0)
     const o = D.ordersToday.get(c.id) || { o: 0, ds: 0 }
-    const tp = totP.get(c.prod!) || { s: 0, ds: 0 }; tp.s += s; tp.ds += o.ds; totP.set(c.prod!, tp)
+    const tp = totP.get(c.prod!) || { s: 0, ds: 0 }; if (!isXk(c.name)) { tp.s += s; tp.ds += o.ds }; totP.set(c.prod!, tp)
     rows.push({ c, s, o: o.o, ds: o.ds, p: pctOf(s, o.ds), cpc: lc ? s / lc : 99_000, cpm: imp ? (s / imp) * 1000 : 0, reg })
   }
   const dmP = new Map([...totP].map(([k, t]) => [k, dayMode(hour, t.s, t.ds)]))
@@ -600,6 +607,10 @@ export async function runCheck(st: CvBoSetting, D?: BoData) {
     const c: CampInfo = r.c
     if (pausedToday.has(c.id)) continue // đã tắt hôm nay mà người bật lại → tôn trọng tới hết ngày
     const d = `chi ${vnd(r.s)}, ${r.o} đơn${r.o ? " " + Math.round(r.p) + "%" : ""}, ĐK FB ${r.reg}, CPC ${vnd(r.cpc)}`
+    if (isXk(c.name)) {
+      if (xkBad(r.s, r.o)) { await doStatus(c, "PAUSED", "tat", `Tắt tới hết ngày (kệ xả kho): ${r.o ? `${vnd(r.s / r.o)} tiền ads/đơn >200k` : "0 đơn dù chi ≥400k"} — ${d}`, dry, r); actions++ }
+      continue // không áp luật % và không tự tăng ngân sách
+    }
     // User 13/11 "kệ và hộp cần tắt sớm hơn": backtest kệ 58 ngày — 5 mốc dưới cắt phần chi về sau ra 48% (mốc cũ 42%).
     // Hộp: user 14/11 chốt (VD2208 162k 0 đơn CPC 18k vẫn chạy) — 0 đơn & chưa ĐK & chi ≥150k & CPC ≥13k → tắt
     // (mốc chung là 200k; backtest 13/11 từng ra phần chi bị cắt sớm 17% nhưng user chọn cắt).
@@ -685,11 +696,11 @@ export async function runNight(st: CvBoSetting, userModule?: any) {
   // 1. Về nền 300k
   for (const c of scope) {
     if (c.fb_status !== "ACTIVE" && !pausedToday.has(c.id)) continue
-    if ((c.budget || 0) > BASE) { await doBudget(c, BASE, "reset", `23h về nền 300k (đang ${vnd(c.budget || 0)})`, dry) }
+    if ((c.budget || 0) > baseOf(c)) { await doBudget(c, baseOf(c), "reset", `23h về nền ${vnd(baseOf(c))} (đang ${vnd(c.budget || 0)})`, dry) }
   }
   // User 10/11: camp CŨ TỐT không theo trạng thái bộ — ngày gần nhất tốt thì được chạy; chỉ khi xấu 3 ngày liền mới nghỉ 2 ngày rồi bật lại.
   // Camp cũ tốt = chạy ≥7 ngày, 100 ngày ≥10 đơn, chi ≥2tr, ≤33% (cùng mốc "bộ từng thắng").
-  const dayBad = (id: string, d: string) => { const x = D.sum(id, d, d); return x.s >= 200_000 && (x.o === 0 || pctOf(x.s, x.ds) > 45) }
+  const dayBad = (id: string, d: string) => { const x = D.sum(id, d, d); if (isXk(D.camps.get(id)?.name || "")) return xkBad(x.s, x.o); return x.s >= 200_000 && (x.o === 0 || pctOf(x.s, x.ds) > 45) }
   const oldGood = (c: CampInfo) => {
     if (!c.first || c.first > addD(today, -7)) return false
     const x = D.sum(c.id, addD(today, -DATA_DAYS), today); return x.o >= 10 && x.s >= 2_000_000 && pctOf(x.s, x.ds) <= 33
@@ -815,7 +826,7 @@ export async function runNight(st: CvBoSetting, userModule?: any) {
   const lenLogs = await loggedToday("len", today, dry)
   const testLogs = await loggedToday("state", today, dry, undefined, "%Chờ test → Đang test%")
   for (const P of PRODUCTS.filter((x) => ON.has(x.key))) {
-    const ps = scope.filter((c) => c.prod === P.key)
+    const ps = scope.filter((c) => c.prod === P.key && !isXk(c.name))
     const maxNew = prodNum(st, P.key, "max_new_day"), testMax = prodNum(st, P.key, "test_per_day")
     const tot = ps.reduce((a, c) => { const x = D.sum(c.id, today, today); a.s += x.s; a.ds += x.ds; return a }, { s: 0, ds: 0 })
     const wk = ps.reduce((a, c) => { const x = D.sum(c.id, addD(today, -6), today); a.s += x.s; a.ds += x.ds; return a }, { s: 0, ds: 0 })
@@ -959,7 +970,7 @@ export async function runMorning(st: CvBoSetting) {
   for (const p of plan) {
     const c = D.camps.get(p.campaign_id); if (!c || c.retired) continue
     if (c.fb_status === "ACTIVE") continue
-    await doStatus(c, "ACTIVE", "bat", "5h bật lại ở 300k (theo kế hoạch 23h)", dry); n++
+    await doStatus(c, "ACTIVE", "bat", `5h bật lại ở ${vnd(baseOf(c))} (theo kế hoạch 23h)`, dry); n++
   }
   return { resumed: n, planned: plan.length }
 }
