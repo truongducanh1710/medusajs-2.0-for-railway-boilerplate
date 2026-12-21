@@ -67,10 +67,10 @@ export const BASE = 300_000
 // User 19/12 "chốt, cho chạy đi. 600k 1 camp": camp xả kho kệ giá 299k/549k (ANHTD, đuôi tên _XK<số>) tính theo THU TIỀN MẶT, không theo % chi phí.
 // Nền 600k/ngày; tắt tới hết ngày khi chi ≥400k mà 0 đơn hoặc >200k tiền ads/đơn (hoà tiền mặt ~216k/đơn 1 kệ). Không tự tăng trên 600k.
 // Không tính vào % chung / lỗ ngày của kệ để không kéo theo camp kệ giá thường.
-// Camp đuôi _PXCV_XK<số> (19/12, test pixel chảo vàng): nền 300k, mốc xét 250k.
+// Camp đuôi _PXCV_XK<số> (19/12, test pixel chảo vàng) và _M_XK<số> (21/12 user "lên 1 camp nhiều quảng cáo, ngân sách 300k"): nền 300k, mốc xét 250k.
 const XK = { base: 600_000, minSpend: 400_000, maxCpo: 200_000 }
-const XK_CV = { ...XK, base: 300_000, minSpend: 250_000 }
-const xkOf = (name: string) => (/_PXCV_XK\d+$/.test(name) ? XK_CV : XK)
+const XK_300 = { ...XK, base: 300_000, minSpend: 250_000 }
+const xkOf = (name: string) => (/_(PXCV|M)_XK\d+$/.test(name) ? XK_300 : XK)
 export const isXk = (name: string) => /KGV_.*_XK\d+$/.test(name)
 const baseOf = (c: { name: string }) => (isXk(c.name) ? xkOf(c.name).base : BASE)
 const xkBad = (name: string, s: number, o: number) => { const x = xkOf(name); return s >= x.minSpend && (o === 0 || s / o > x.maxCpo) }
