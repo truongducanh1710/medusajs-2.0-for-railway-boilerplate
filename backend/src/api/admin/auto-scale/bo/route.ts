@@ -22,6 +22,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
  *     products: { "KGV": { "enabled": true, "max_new_day": 2, "test_per_day": 1 } } — bật/tắt + giới hạn riêng từng SP (CV mặc định bật, SP khác mặc định tắt)
  *   { action: "add", posts, name?, prio?, state?, product? ("CV" | "KGV"), reason }
  *   { action: "state", key, state, locked?, reason }   — đặt tay trạng thái bộ (vd HOAN bộ Tết, QUEUE để test lại)
+ *   { action: "retire", campaign_ids, retired? (mặc định true), reason } — loại hẳn camp, máy không bật lại
  *   { action: "run", mode: "check" | "night" | "morning" | "summary", reason }
  */
 export async function POST(req: MedusaRequest, res: MedusaResponse) {
@@ -90,11 +91,23 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       await logRuleChange("cv_bo_camp", bo[0].key, null, { campaign_ids: ids, bo: bo[0].name }, auth.email, reason)
       return res.json({ ok: true, bo: bo[0].name, camps: ids.length })
     }
+    if (b.action === "retire") {
+      // 21/12: loại hẳn camp — máy không bật lại lúc 5h (camp người tắt tay trong ngày mặc định được bật lại) và không tính vào bộ
+      const ids: string[] = (Array.isArray(b.campaign_ids) ? b.campaign_ids : []).map(String).filter((x: string) => /^\d+$/.test(x))
+      if (!ids.length) return res.status(400).json({ error: "Thiếu campaign_ids" })
+      const retired = b.retired !== false
+      const { rows: before } = await pool.query(`SELECT campaign_id, bo_key, retired, retired_reason FROM cv_bo_camp WHERE campaign_id = ANY($1)`, [ids])
+      const missing = ids.filter((id) => !before.some((r: any) => r.campaign_id === id))
+      if (missing.length) return res.status(404).json({ error: `Camp chưa gắn bộ: ${missing.join(", ")}` })
+      await pool.query(`UPDATE cv_bo_camp SET retired = $2, retired_reason = $3 WHERE campaign_id = ANY($1)`, [ids, retired, retired ? `Người loại: ${reason}` : null])
+      await logRuleChange("cv_bo_camp", ids.join(","), before, { retired, campaign_ids: ids }, auth.email, reason)
+      return res.json({ ok: true, retired, camps: ids.length })
+    }
     if (b.action === "run") {
       const r = await runCvBo(req.scope.resolve(Modules.USER), b.mode)
       return res.json({ ok: true, result: r })
     }
-    return res.status(400).json({ error: "action phải là setting / state / run" })
+    return res.status(400).json({ error: "action phải là setting / state / add / camp / retire / run" })
   } catch (e: any) {
     return res.status(500).json({ error: e.message })
   }
