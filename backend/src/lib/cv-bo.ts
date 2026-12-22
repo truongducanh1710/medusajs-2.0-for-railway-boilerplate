@@ -68,12 +68,13 @@ export const BASE = 300_000
 // Nền 600k/ngày; tắt tới hết ngày khi chi ≥400k mà 0 đơn hoặc >200k tiền ads/đơn (hoà tiền mặt ~216k/đơn 1 kệ). Không tự tăng trên 600k.
 // Không tính vào % chung / lỗ ngày của kệ để không kéo theo camp kệ giá thường.
 // Camp đuôi _PXCV_XK<số> (19/12, test pixel chảo vàng) và _M_XK<số> (21/12 user "lên 1 camp nhiều quảng cáo, ngân sách 300k"): nền 300k, mốc xét 250k.
-const XK = { base: 600_000, minSpend: 400_000, maxCpo: 200_000 }
+// User 22/12 "hạ mốc xuống 200k luôn": 0 đơn mà chi ≥200k → tắt tới hết ngày, mọi camp XK (thử lại 19–22/12: cắt 6 camp-ngày, mất 0 đơn). minSpend chỉ còn áp khi đã có đơn.
+const XK = { base: 600_000, minSpend: 400_000, zeroSpend: 200_000, maxCpo: 200_000 }
 const XK_300 = { ...XK, base: 300_000, minSpend: 250_000 }
 const xkOf = (name: string) => (/_(PXCV|M)_XK\d+$/.test(name) ? XK_300 : XK)
 export const isXk = (name: string) => /KGV_.*_XK\d+$/.test(name)
 const baseOf = (c: { name: string }) => (isXk(c.name) ? xkOf(c.name).base : BASE)
-const xkBad = (name: string, s: number, o: number) => { const x = xkOf(name); return s >= x.minSpend && (o === 0 || s / o > x.maxCpo) }
+const xkBad = (name: string, s: number, o: number) => { const x = xkOf(name); return o === 0 ? s >= x.zeroSpend : s >= x.minSpend && s / o > x.maxCpo }
 // User 28/11: chỉ tăng ngân sách khi CPC hôm nay ≤20k; tạm không test lại bộ từng thắng trên ADS342
 export const RAISE_CPC_MAX = 20_000
 export const RETEST_SKIP_ACC = "ADS342"
@@ -611,7 +612,7 @@ export async function runCheck(st: CvBoSetting, D?: BoData) {
     if (pausedToday.has(c.id)) continue // đã tắt hôm nay mà người bật lại → tôn trọng tới hết ngày
     const d = `chi ${vnd(r.s)}, ${r.o} đơn${r.o ? " " + Math.round(r.p) + "%" : ""}, ĐK FB ${r.reg}, CPC ${vnd(r.cpc)}`
     if (isXk(c.name)) {
-      if (xkBad(c.name, r.s, r.o)) { await doStatus(c, "PAUSED", "tat", `Tắt tới hết ngày (kệ xả kho): ${r.o ? `${vnd(r.s / r.o)} tiền ads/đơn >200k` : `0 đơn dù chi ≥${vnd(xkOf(c.name).minSpend)}`} — ${d}`, dry, r); actions++ }
+      if (xkBad(c.name, r.s, r.o)) { await doStatus(c, "PAUSED", "tat", `Tắt tới hết ngày (kệ xả kho): ${r.o ? `${vnd(r.s / r.o)} tiền ads/đơn >200k` : `0 đơn dù chi ≥${vnd(xkOf(c.name).zeroSpend)}`} — ${d}`, dry, r); actions++ }
       continue // không áp luật % và không tự tăng ngân sách
     }
     // User 13/11 "kệ và hộp cần tắt sớm hơn": backtest kệ 58 ngày — 5 mốc dưới cắt phần chi về sau ra 48% (mốc cũ 42%).
