@@ -33,7 +33,7 @@ export const FUNNEL_V2_SINCE = "2026-11-14"
 export const FUNNEL_EVENTS = new Set<string>([
   ...FUNNEL_STEPS.map((s) => s.key),
   ...FUNNEL_EXTRAS.map((s) => s.key),
-  "scroll_25", "scroll_75", "video_end", "time_30s", "time_90s", "leave",
+  "scroll_25", "scroll_75", "video_end", "time_30s", "time_90s", "leave", "checkout_invalid",
 ])
 
 let _pool: Pool | null = null

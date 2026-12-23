@@ -379,6 +379,16 @@ type SimpleCheckoutProps = {
 
 const EMPTY_CART = { id: "", items: [] } as unknown as HttpTypes.StoreCart
 
+const PHONE_RE = /^(0|\+84)[0-9]{8,9}$/
+
+/** Accept what customers really type: "0912.345.678", "84 912 345 678", "912345678" → 0912345678 */
+function normalizePhone(raw: string): string {
+  let p = raw.replace(/[^\d+]/g, "").replace(/(?!^)\+/g, "")
+  p = p.replace(/^(?:\+|00)?84(?=0?[2-9]\d{8}$)0?/, "0")
+  if (/^[35789]\d{8}$/.test(p)) p = "0" + p
+  return p
+}
+
 export default function SimpleCheckout({
   cart: cartProp,
   shippingOptions,
@@ -417,7 +427,7 @@ export default function SimpleCheckout({
   const onShipInputRef = useRef(onShipInput)
   onShipInputRef.current = onShipInput
   // "province" carries the whole typed address: the popup has one free-text address field
-  useEffect(() => { onShipInputRef.current?.({ phone: form.phone, province: [form.street, form.ward, form.province].filter(Boolean).join(", ") }) }, [form.phone, form.street, form.ward, form.province])
+  useEffect(() => { onShipInputRef.current?.({ phone: normalizePhone(form.phone), province: [form.street, form.ward, form.province].filter(Boolean).join(", ") }) }, [form.phone, form.street, form.ward, form.province])
   const needsAddress = !digitalDelivery || digitalDelivery.requiresShipping
   // Pre-order products (product.metadata.cod_only, 1688 test items not in stock yet) take COD
   // only: no prepayment to refund if the item is never imported
@@ -672,13 +682,11 @@ export default function SimpleCheckout({
   // placed chỉ chuyển true một chiều (khi đặt hàng thành công) — không reset theo submitting
 
   useEffect(() => {
-    const PHONE_RE = /^(0|\+84)[0-9]{8,9}$/
-
     const sendAbandon = () => {
       const st = abandonStateRef.current
       // Không bắn nếu đang đặt hàng / xem QR / đã bắn 1 lần cho phiên này
       if (st.fired || st.placed || st.showingQR) return
-      const phone = st.form.phone.replace(/\s/g, "")
+      const phone = normalizePhone(st.form.phone)
       if (!PHONE_RE.test(phone)) return
       st.fired = true
 
@@ -794,11 +802,21 @@ export default function SimpleCheckout({
   const validate = () => {
     const e: Record<string, string> = {}
     if (!form.name.trim()) e.name = "Vui lòng nhập họ tên"
-    if (!/^(0|\+84)[0-9]{8,9}$/.test(form.phone.replace(/\s/g, ""))) e.phone = "Số điện thoại không hợp lệ"
+    if (!form.phone.trim()) e.phone = "Vui lòng nhập số điện thoại"
+    else if (!PHONE_RE.test(normalizePhone(form.phone))) e.phone = "Số điện thoại chưa đúng, vui lòng kiểm tra lại (10 số, bắt đầu bằng 0)"
     if (needsAddress && !form.street.trim()) e.street = "Vui lòng nhập địa chỉ nhận hàng"
     if (isDigital && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email = "Vui lòng nhập email để nhận tài liệu"
     setErrors(e)
-    return Object.keys(e).length === 0
+    // Bring the customer to the first wrong field — on phones the red text is often off screen
+    const bad = (["name", "phone", "email", "street"] as const).filter((k) => e[k])
+    if (bad.length) {
+      trackFunnel("checkout_invalid", bad.join(","), { repeat: true })
+      setSubmitError(e[bad[0]])
+      const el = Array.from(document.querySelectorAll<HTMLElement>(`[data-field="${bad[0]}"]`)).find((x) => x.offsetParent)
+      el?.focus({ preventScroll: true })
+      el?.scrollIntoView({ block: "center", behavior: "smooth" })
+    }
+    return bad.length === 0
   }
 
   // UTM cho đơn, theo thứ tự tin cậy: trình duyệt (cookie → localStorage) → UTM đã lưu
@@ -852,7 +870,7 @@ export default function SimpleCheckout({
           city: form.province || "Việt Nam",
           province: form.ward || "",
           country_code: countryCode || "vn",
-          phone: form.phone,
+          phone: normalizePhone(form.phone),
         },
         billing_address: {
           first_name: form.name,
@@ -861,7 +879,7 @@ export default function SimpleCheckout({
           address_2: form.ward || "",
           city: form.province || "Việt Nam",
           country_code: countryCode || "vn",
-          phone: form.phone,
+          phone: normalizePhone(form.phone),
         },
         metadata: {
           note: form.note,
@@ -1118,6 +1136,7 @@ export default function SimpleCheckout({
                   autoComplete="name"
                   enterKeyHint="next"
                   placeholder="Họ và tên *"
+                  data-field="name"
                   value={form.name}
                   onFocus={scrollFieldIntoView}
                   onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
@@ -1133,6 +1152,7 @@ export default function SimpleCheckout({
                   autoComplete="tel"
                   enterKeyHint="next"
                   placeholder={isDigital ? "Số điện thoại Zalo *" : "Số điện thoại *"}
+                  data-field="phone"
                   value={form.phone}
                   onFocus={scrollFieldIntoView}
                   onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
@@ -1149,6 +1169,7 @@ export default function SimpleCheckout({
                     autoComplete="email"
                     enterKeyHint={needsAddress ? "next" : "done"}
                     placeholder="Email nhận PDF + video *"
+                    data-field="email"
                     value={form.email}
                     onFocus={scrollFieldIntoView}
                     onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
@@ -1164,6 +1185,7 @@ export default function SimpleCheckout({
                   autoComplete="street-address"
                   enterKeyHint="done"
                   placeholder="Địa chỉ (số nhà, phường, tỉnh) *"
+                  data-field="street"
                   value={form.street}
                   onFocus={scrollFieldIntoView}
                   onChange={e => setForm(f => ({ ...f, street: e.target.value }))}
@@ -1482,6 +1504,7 @@ return parsed
                   <input
                     type="text"
                     placeholder="Họ và tên *"
+                    data-field="name"
                     value={form.name}
                     onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
                     className={`w-full border rounded-xl px-4 py-3 text-sm outline-none focus:border-orange-400 transition-colors ${errors.name ? "border-red-400" : "border-gray-200"}`}
@@ -1492,6 +1515,7 @@ return parsed
                   <input
                     type="tel"
                     placeholder={isDigital ? "Số điện thoại Zalo *" : "Số điện thoại *"}
+                    data-field="phone"
                     value={form.phone}
                     onChange={e => setForm(f => ({ ...f, phone: e.target.value }))}
                     className={`w-full border rounded-xl px-4 py-3 text-sm outline-none focus:border-orange-400 transition-colors ${errors.phone ? "border-red-400" : "border-gray-200"}`}
@@ -1504,6 +1528,7 @@ return parsed
                   <input
                     type="text"
                     placeholder="Số nhà, tên đường *"
+                    data-field="street"
                     value={form.street}
                     onChange={e => setForm(f => ({ ...f, street: e.target.value }))}
                     className={`w-full border rounded-xl px-4 py-3 text-sm outline-none focus:border-orange-400 transition-colors ${errors.street ? "border-red-400" : "border-gray-200"}`}
